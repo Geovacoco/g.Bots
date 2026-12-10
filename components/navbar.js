@@ -1,3 +1,5 @@
+import { renderBrandLogoMarkup } from './brandLogo.js';
+
 /**
  * Componente Navbar (Capa 1)
  * Inspirado en drive frotend.png, alimentado 100% desde landing.data.json.
@@ -19,7 +21,7 @@ export function renderNavbar(section, { actions }) {
   const brandLink = document.createElement('a');
   brandLink.className = 'gb-brand';
   brandLink.href = brand.href;
-  brandLink.innerHTML = `<img src="${brand.logoSrc}" alt="${brand.name}" class="gb-brand-logo" />`;
+  brandLink.innerHTML = renderBrandLogoMarkup({ size: 'md' });
   left.appendChild(brandLink);
 
   const nav = document.createElement('nav');

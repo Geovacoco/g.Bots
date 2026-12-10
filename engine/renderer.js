@@ -60,6 +60,7 @@ export async function bootRenderingEngine({ dataUrl, mountSelector }) {
   rootEl.innerHTML = '';
   const heroSection = pageData.sections.find((s) => s.type === 'hero-split');
   const subnavSection = pageData.sections.find((s) => s.type === 'floating-subnav');
+  const totalTabs = subnavSection?.props?.tabs?.length || 6;
 
   pageData.sections.forEach((section) => {
     const renderer = registry.resolve(section.type);
@@ -67,7 +68,7 @@ export async function bootRenderingEngine({ dataUrl, mountSelector }) {
       console.warn(`[GeoBots Engine] Tipo no registrado: ${section.type}`);
       return;
     }
-    const node = renderer(section, { actions, themeTokens });
+    const node = renderer(section, { actions, themeTokens, totalTabs });
     rootEl.appendChild(node);
   });
 
@@ -83,7 +84,8 @@ export async function bootRenderingEngine({ dataUrl, mountSelector }) {
 
   actions.on('select-tab', ({ target }) => {
     if (!subnavSection || !heroSection) return;
-    const tab = subnavSection.props.tabs.find((t) => t.id === target);
+    const tabIndex = subnavSection.props.tabs.findIndex((t) => t.id === target);
+    const tab = subnavSection.props.tabs[tabIndex];
     if (!tab) return;
 
     setActiveSubnavTab(subnavSection.id, tab.id);
@@ -101,7 +103,10 @@ export async function bootRenderingEngine({ dataUrl, mountSelector }) {
           ...(tab.previewOverride.bottomCard || {})
         }
       };
-      updateHeroPreview(heroSection.id, mergedPreview);
+      updateHeroPreview(heroSection.id, mergedPreview, {
+        activeDotIndex: tabIndex,
+        totalDots: totalTabs
+      });
     }
   });
 

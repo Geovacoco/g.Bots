@@ -1,28 +1,42 @@
+import { renderGeoBotMascot } from './mascot.js';
+
 /**
- * Componente Hero Split (Capa 1)
- * Columna izquierda: identidad GeoBots + H1 + subtítulo + CTAs.
- * Columna derecha: mockup interactivo por capas del Workspace Survey Lake.
+ * Componente Hero Split 2.5D (Capa 1)
+ * - Escena aérea con nubes suaves y ondas del Survey Lake.
+ * - Izquierda: titular editorial, CTAs táctiles, mascota GeoBot y sticker circular 2.5D.
+ * - Derecha: tablet 2.5D inclinada con HUD interactivo y preview del Workspace.
  */
-export function renderHeroSplit(section, { actions }) {
-  const { eyebrow, headline, subtitle, ctas, visualPreview } = section.props;
+export function renderHeroSplit(section, { actions, totalTabs = 6 }) {
+  const { eyebrow, headline, subtitle, stickerLines, ctas, visualPreview } = section.props;
 
   const main = document.createElement('section');
   main.id = section.id;
   main.className = 'gb-hero';
 
+  // Decoración atmosférica del cielo (nubes vectoriales suaves)
+  const skyDecor = document.createElement('div');
+  skyDecor.className = 'gb-sky-clouds';
+  skyDecor.setAttribute('aria-hidden', 'true');
+  skyDecor.innerHTML = `
+    <svg class="gb-cloud gb-cloud-1" width="160" height="72" viewBox="0 0 160 72" fill="none">
+      <path d="M36 62H126C141.5 62 154 49.5 154 34C154 19.6 143.1 7.7 129.1 6.2C122.4 2.2 114.6 0 106 0C86.6 0 70.3 13.4 65.8 31.4C62.2 29.8 58.2 29 54 29C37.4 29 24 42.4 24 59C24 60 24.1 61 24.2 62H36Z" fill="#FFFFFF" opacity="0.72"/>
+    </svg>
+    <svg class="gb-cloud gb-cloud-2" width="120" height="54" viewBox="0 0 160 72" fill="none">
+      <path d="M36 62H126C141.5 62 154 49.5 154 34C154 19.6 143.1 7.7 129.1 6.2C122.4 2.2 114.6 0 106 0C86.6 0 70.3 13.4 65.8 31.4C62.2 29.8 58.2 29 54 29C37.4 29 24 42.4 24 59C24 60 24.1 61 24.2 62H36Z" fill="#FFFFFF" opacity="0.58"/>
+    </svg>
+  `;
+  main.appendChild(skyDecor);
+
   const grid = document.createElement('div');
   grid.className = 'gb-hero-grid';
 
-  // Left Column: Copy + CTAs
+  // Left Column: Copy + CTAs + Character Row
   const copyCol = document.createElement('div');
   copyCol.className = 'gb-hero-copy';
 
   const eyebrowEl = document.createElement('div');
   eyebrowEl.className = 'gb-hero-eyebrow';
-  eyebrowEl.innerHTML = `
-    <img src="${eyebrow.logoSrc}" alt="GeoBots" class="gb-hero-eyebrow-logo" />
-    <span class="gb-hero-badge">${eyebrow.badge}</span>
-  `;
+  eyebrowEl.innerHTML = `<span class="gb-hero-badge">${eyebrow.badge}</span>`;
 
   const h1 = document.createElement('h1');
   h1.className = 'gb-hero-title';
@@ -38,7 +52,10 @@ export function renderHeroSplit(section, { actions }) {
   ctas.forEach((cta) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = cta.variant === 'primary' ? 'gb-btn gb-btn-primary gb-btn-lg' : 'gb-btn gb-btn-outline gb-btn-lg';
+    btn.className =
+      cta.variant === 'primary'
+        ? 'gb-btn gb-btn-primary gb-btn-lg'
+        : 'gb-btn gb-btn-outline gb-btn-lg';
     btn.textContent = cta.label;
     btn.addEventListener('click', () => {
       actions.dispatch(cta.actionType, { target: cta.target, source: cta.id });
@@ -46,16 +63,28 @@ export function renderHeroSplit(section, { actions }) {
     ctaRow.appendChild(btn);
   });
 
+  // Mascot + Circular 2.5D Sticker Row (Tiddlebay-inspired)
+  const characterStage = document.createElement('div');
+  characterStage.className = 'gb-character-stage';
+  const lines = stickerLines || ['Query.', 'Tablas.', 'Docs.'];
+  characterStage.innerHTML = `
+    ${renderGeoBotMascot()}
+    <div class="gb-sticker-badge" aria-label="${lines.join(' ')}">
+      ${lines.map((line) => `<span>${line}</span>`).join('')}
+    </div>
+  `;
+
   copyCol.appendChild(eyebrowEl);
   copyCol.appendChild(h1);
   copyCol.appendChild(p);
   copyCol.appendChild(ctaRow);
+  copyCol.appendChild(characterStage);
 
-  // Right Column: Layered Interactive Mockup
+  // Right Column: Tilted 2.5D Tablet Workspace Showcase
   const visualCol = document.createElement('div');
   visualCol.className = 'gb-hero-visual';
   visualCol.dataset.previewContainer = section.id;
-  visualCol.innerHTML = buildPreviewMarkup(visualPreview);
+  visualCol.innerHTML = buildPreviewMarkup(visualPreview, { activeDotIndex: 0, totalDots: totalTabs });
 
   grid.appendChild(copyCol);
   grid.appendChild(visualCol);
@@ -63,17 +92,17 @@ export function renderHeroSplit(section, { actions }) {
   return main;
 }
 
-export function updateHeroPreview(sectionId, previewData) {
+export function updateHeroPreview(sectionId, previewData, { activeDotIndex = 0, totalDots = 6 } = {}) {
   const container = document.querySelector(`[data-preview-container="${sectionId}"]`);
   if (!container) return;
   container.classList.add('is-updating');
   setTimeout(() => {
-    container.innerHTML = buildPreviewMarkup(previewData);
+    container.innerHTML = buildPreviewMarkup(previewData, { activeDotIndex, totalDots });
     container.classList.remove('is-updating');
   }, 110);
 }
 
-function buildPreviewMarkup(preview) {
+function buildPreviewMarkup(preview, { activeDotIndex = 0, totalDots = 6 } = {}) {
   const itemsHtml = (preview.items || [])
     .map(
       (item) => `
@@ -86,83 +115,72 @@ function buildPreviewMarkup(preview) {
     )
     .join('');
 
-  const membersHtml = (preview.topRightCard?.members || [])
-    .map(
-      (m) => `
-      <div class="gb-share-member">
-        <span class="gb-avatar">${m.initials}</span>
-        <div class="gb-member-info">
-          <span class="gb-member-name">${m.name}</span>
-          <span class="gb-member-role">${m.role}</span>
-        </div>
-      </div>
-    `
-    )
-    .join('');
+  const hudDotsHtml = Array.from({ length: totalDots }, (_, i) => {
+    return `<span class="gb-hud-dot ${i === activeDotIndex ? 'is-active' : ''}"></span>`;
+  }).join('');
 
   return `
-    <div class="gb-mockup-stage">
-      <!-- Base Workspace Window -->
-      <div class="gb-mock-window">
-        <div class="gb-mock-topbar">
-          <div class="gb-mock-brand">
-            <span class="gb-dot gb-dot-coral"></span>
-            <span class="gb-dot gb-dot-accent"></span>
-            <span class="gb-mock-title">${preview.workspaceLabel || 'GeoBots'}</span>
+    <div class="gb-tablet-stage">
+      <!-- Tilted 2.5D Tablet Frame with Extruded Lip -->
+      <div class="gb-tablet-bezel">
+        <div class="gb-tablet-screen">
+          <!-- Playful / Clean Top HUD (Home icon + Progress Stepper + AI Sparkle) -->
+          <div class="gb-tablet-hud">
+            <span class="gb-hud-circle gb-hud-home" title="Workspace Home">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 10.5L12 3l9 7.5" />
+                <path d="M5 9.5V20h14V9.5" />
+              </svg>
+            </span>
+
+            <div class="gb-hud-dots" aria-hidden="true">
+              ${hudDotsHtml}
+            </div>
+
+            <span class="gb-hud-circle gb-hud-ai" title="Survey Lake IA">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+              </svg>
+            </span>
           </div>
-          <div class="gb-mock-search">Buscar queries, tablas, documentos...</div>
-        </div>
-        <div class="gb-mock-body">
-          <aside class="gb-mock-sidebar">
-            <div class="gb-mock-new-btn">+ Nuevo</div>
-            <div class="gb-mock-side-item">Inicio</div>
-            <div class="gb-mock-side-item">Compartidos</div>
-            <div class="gb-mock-side-item is-active">Survey Lake</div>
-            <div class="gb-mock-side-item">Queries</div>
-            <div class="gb-mock-side-item">Documentos</div>
-          </aside>
-          <div class="gb-mock-content">
-            <div class="gb-mock-breadcrumb">${preview.breadcrumb}</div>
-            <div class="gb-mock-list">
-              ${itemsHtml}
+
+          <!-- Inner Workspace Window -->
+          <div class="gb-mock-window">
+            <div class="gb-mock-topbar">
+              <div class="gb-mock-brand">
+                <span class="gb-dot gb-dot-coral"></span>
+                <span class="gb-dot gb-dot-accent"></span>
+                <span class="gb-mock-title">${preview.workspaceLabel || 'GeoBots'}</span>
+              </div>
+              <div class="gb-mock-search">Buscar queries, tablas...</div>
+            </div>
+            <div class="gb-mock-body">
+              <aside class="gb-mock-sidebar">
+                <div class="gb-mock-new-btn">+ Nuevo</div>
+                <div class="gb-mock-side-item">Inicio</div>
+                <div class="gb-mock-side-item">Compartidos</div>
+                <div class="gb-mock-side-item is-active">Survey Lake</div>
+                <div class="gb-mock-side-item">Queries</div>
+                <div class="gb-mock-side-item">Documentos</div>
+              </aside>
+              <div class="gb-mock-content">
+                <div class="gb-mock-breadcrumb">${preview.breadcrumb}</div>
+                <div class="gb-mock-list">
+                  ${itemsHtml}
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </div>
 
-      <!-- Floating Share / Access Card (Top-Right) -->
-      <div class="gb-float-card gb-float-share">
-        <div class="gb-share-title">${preview.topRightCard?.title || 'Compartir Workspace'}</div>
-        <div class="gb-share-sub">${preview.topRightCard?.subtitle || 'Accesos'}</div>
-        <div class="gb-share-members">
-          ${membersHtml}
+          <!-- Bottom Status Strip inside Tablet -->
+          <div class="gb-tablet-status">
+            <span class="gb-status-pill">
+              <span class="gb-checkbox is-checked">✓</span>
+              <span>${preview.bottomCard?.label || 'Cifrado y trazabilidad de queries'}</span>
+            </span>
+            <span class="gb-status-tag">Survey Lake v1</span>
+          </div>
         </div>
-        <div class="gb-share-footer">
-          <span class="gb-mini-outline">${preview.topRightCard?.copyLabel || 'Copiar enlace'}</span>
-          <span class="gb-mini-primary">${preview.topRightCard?.doneLabel || 'Listo'}</span>
-        </div>
-      </div>
-
-      <!-- Floating Encryption / Traceability Card (Bottom-Center) -->
-      <div class="gb-float-card gb-float-security">
-        <div class="gb-sec-bars">
-          <span class="gb-sec-bar long"></span>
-          <span class="gb-sec-bar short"></span>
-        </div>
-        <div class="gb-sec-check">
-          <span class="gb-checkbox ${preview.bottomCard?.checked ? 'is-checked' : ''}">✓</span>
-          <span>${preview.bottomCard?.label || 'Cifrado activo'}</span>
-        </div>
-      </div>
-
-      <!-- Floating Shield Badge (Bottom-Right) -->
-      <div class="gb-float-shield" aria-hidden="true">
-        <svg viewBox="0 0 64 74" width="60" height="70" fill="none">
-          <path d="M32 3L59 14V34C59 51.5 47.4 64.5 32 71C16.6 64.5 5 51.5 5 34V14L32 3Z" fill="var(--color-navy)" stroke="var(--color-accent)" stroke-width="2.5"/>
-          <path d="M32 4.5L57.5 15V34C57.5 50.6 46.6 63.1 32 69.5V4.5Z" fill="var(--color-primary)" opacity="0.65"/>
-          <circle cx="48" cy="18" r="4" fill="var(--color-coral)"/>
-          <text x="32" y="45" text-anchor="middle" fill="#FFFFFF" font-family="var(--font-mono)" font-weight="700" font-size="25">${preview.shieldLabel || 'G'}</text>
-        </svg>
       </div>
     </div>
   `;

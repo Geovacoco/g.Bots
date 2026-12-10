@@ -87,10 +87,11 @@
       "props": {
         "eyebrow": {
           "logoSrc": "./source/logo.png",
-          "badge": "Survey Lake"
+          "badge": "Survey Lake • Workspace IA"
         },
-        "headline": "Almacena, consulta\ny genera documentos\ndesde tu Survey Lake",
-        "subtitle": "Workspace seguro en la nube impulsado por IA para organizar queries, tablas y reportes automáticos de tus encuestas.",
+        "headline": "Consultas simples.\nDecisiones grandes.",
+        "subtitle": "Organiza tu Survey Lake, guarda queries en tablas\ny genera documentos en un solo workspace.",
+        "stickerLines": ["Query.", "Tablas.", "Docs."],
         "ctas": [
           {
             "id": "hero-signin",
@@ -101,7 +102,7 @@
           },
           {
             "id": "hero-demo",
-            "label": "Probar GeoBots Workspace",
+            "label": "Explorar Survey Lake",
             "variant": "outline",
             "actionType": "select-tab",
             "target": "tablas"

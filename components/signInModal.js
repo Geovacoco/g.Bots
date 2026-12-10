@@ -1,3 +1,5 @@
+import { renderBrandLogoMarkup } from './brandLogo.js';
+
 /**
  * Modal de Sign In (puente entre Capa 1: Landing y Capa 2: Workspace).
  */
@@ -10,7 +12,7 @@ export function mountSignInModal(config, mountTarget) {
     <div class="gb-modal" role="dialog" aria-modal="true" aria-labelledby="gb-modal-title">
       <button type="button" class="gb-modal-close" aria-label="Cerrar">&times;</button>
       <div class="gb-modal-header">
-        <img src="./source/logo.png" alt="GeoBots" class="gb-modal-logo" />
+        <div class="gb-modal-logo-wrap">${renderBrandLogoMarkup({ size: 'md' })}</div>
         <h2 id="gb-modal-title">${config.title}</h2>
         <p>${config.subtitle}</p>
       </div>
