@@ -1,4 +1,4 @@
-const ALLOWED_SECTION_TYPES = new Set(['navbar', 'hero-split', 'floating-subnav']);
+const ALLOWED_SECTION_TYPES = new Set(['navbar', 'hero-split', 'floating-subnav', 'workspace-shell']);
 
 /**
  * Valida en tiempo de ejecución que el JSON de entrada cumpla

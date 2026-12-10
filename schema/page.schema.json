@@ -45,7 +45,7 @@
           "id": { "type": "string" },
           "type": {
             "type": "string",
-            "enum": ["navbar", "hero-split", "floating-subnav"]
+            "enum": ["navbar", "hero-split", "floating-subnav", "workspace-shell"]
           },
           "props": { "type": "object" }
         }

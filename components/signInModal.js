@@ -3,7 +3,7 @@ import { renderBrandLogoMarkup } from './brandLogo.js';
 /**
  * Modal de Sign In (puente entre Capa 1: Landing y Capa 2: Workspace).
  */
-export function mountSignInModal(config, mountTarget) {
+export function mountSignInModal(config, mountTarget, { onSignIn } = {}) {
   const backdrop = document.createElement('div');
   backdrop.className = 'gb-modal-backdrop';
   backdrop.setAttribute('aria-hidden', 'true');
@@ -60,10 +60,18 @@ export function mountSignInModal(config, mountTarget) {
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const email = new FormData(form).get('email');
-    statusEl.textContent = `Sesión preparada para ${email}. La Capa 2 (Workspace) se conectará en la siguiente etapa.`;
+    const email = String(new FormData(form).get('email') || '').trim();
+    statusEl.textContent = `Abriendo Workspace para ${email}...`;
+    setTimeout(() => {
+      close();
+      onSignIn?.({ email });
+    }, 180);
   });
 
   mountTarget.appendChild(backdrop);
-  return { open, close };
+  return {
+    open,
+    close,
+    destroy: () => backdrop.remove()
+  };
 }

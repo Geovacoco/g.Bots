@@ -6,6 +6,7 @@
     <title>GeoBots — Survey Lake &amp; Workspace</title>
     <link rel="icon" type="image/svg+xml" href="./source/favicon.svg" />
     <link rel="stylesheet" href="./styles/main.css" />
+    <link rel="stylesheet" href="./styles/workspace.css" />
   </head>
   <body>
     <div id="app" aria-live="polite"></div>
@@ -14,7 +15,10 @@
       import { bootRenderingEngine } from './engine/renderer.js';
 
       bootRenderingEngine({
-        dataUrl: './data/landing.data.json',
+        routes: {
+          landing: './data/landing.data.json',
+          workspace: './data/workspace.data.json'
+        },
         mountSelector: '#app'
       }).catch((err) => {
         console.error('[GeoBots Engine]', err);

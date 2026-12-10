@@ -1,0 +1,224 @@
+{
+  "meta": {
+    "id": "geobots-workspace-v1",
+    "title": "GeoBots Workspace — Survey Lake",
+    "description": "Capa 2 (Workspace autenticado) para organizar queries, tablas y generación de documentos del Survey Lake.",
+    "layer": "workspace",
+    "version": "1.0.0"
+  },
+  "themeRef": "./data/theme.tokens.json",
+  "sections": [
+    {
+      "id": "workspace-root",
+      "type": "workspace-shell",
+      "props": {
+        "user": {
+          "email": "geovacoco@gmail.com",
+          "workspaceLabel": "GeoBots",
+          "initials": "G"
+        },
+        "topbar": {
+          "searchPlaceholder": "Buscar datos, queries, tablas, documentos...",
+          "shortcutHint": "CTRL + P",
+          "badgeLabel": "Survey Lake",
+          "signOutLabel": "Salir"
+        },
+        "sidebar": {
+          "title": "Workspace",
+          "items": [
+            { "id": "home", "label": "Home", "icon": "home" },
+            { "id": "shared", "label": "Shared with me", "icon": "users" },
+            { "id": "workspace", "label": "Workspace", "icon": "folder" },
+            { "id": "favorites", "label": "Favorites", "icon": "star" },
+            { "id": "trash", "label": "Trash", "icon": "trash" }
+          ]
+        },
+        "breadcrumbs": ["Workspace", "Users"],
+        "createOptions": [
+          { "type": "Query", "label": "Nueva Query SQL / IA", "defaultName": "nueva_query.sql" },
+          { "type": "Table", "label": "Nueva Tabla Survey Lake", "defaultName": "tabla_encuesta.table" },
+          { "type": "Document", "label": "Generar Documento", "defaultName": "Reporte_Survey_Lake.doc" },
+          { "type": "Folder", "label": "Nueva Carpeta", "defaultName": "Nuevo_Proyecto" }
+        ],
+        "items": [
+          {
+            "id": "item-1",
+            "name": "Survey-Lake",
+            "type": "Folder",
+            "owner": "geovacoco@gmail.com",
+            "createdAt": "Apr 10, 2026, 10:08 PM",
+            "updatedAt": "Apr 10, 2026, 10:08 PM",
+            "favorite": true,
+            "section": "workspace",
+            "preview": {
+              "kind": "folder",
+              "summary": "Repositorio principal del Survey Lake con tablas Delta, queries guardadas y plantillas de documentos.",
+              "stats": ["14 tablas", "9 queries guardadas", "4 documentos generados"]
+            }
+          },
+          {
+            "id": "item-2",
+            "name": "Gran Encuesta Integrada de Hogares",
+            "type": "Folder",
+            "owner": "geovacoco@gmail.com",
+            "createdAt": "Aug 26, 2025, 06:23 PM",
+            "updatedAt": "Aug 26, 2025, 06:23 PM",
+            "favorite": true,
+            "section": "workspace",
+            "preview": {
+              "kind": "folder",
+              "summary": "Microdatos estructurados de la GEIH listos para cruce por región, ingresos y ocupación.",
+              "stats": ["12 particiones", "148,420 registros", "Actualizado Q1 2026"]
+            }
+          },
+          {
+            "id": "item-3",
+            "name": "Dashboard",
+            "type": "Folder",
+            "owner": "geovacoco@gmail.com",
+            "createdAt": "Feb 27, 2026, 08:30 PM",
+            "updatedAt": "Feb 27, 2026, 08:30 PM",
+            "favorite": false,
+            "section": "workspace",
+            "preview": {
+              "kind": "folder",
+              "summary": "Vistas y tableros consolidados conectados a las tablas del Survey Lake.",
+              "stats": ["3 tableros activos"]
+            }
+          },
+          {
+            "id": "item-4",
+            "name": "Drafts",
+            "type": "Folder",
+            "owner": "geovacoco@gmail.com",
+            "createdAt": "Aug 04, 2026, 01:16 PM",
+            "updatedAt": "Aug 04, 2026, 01:16 PM",
+            "favorite": false,
+            "section": "workspace",
+            "preview": {
+              "kind": "folder",
+              "summary": "Borradores de queries y reportes en construcción.",
+              "stats": ["5 borradores"]
+            }
+          },
+          {
+            "id": "item-5",
+            "name": "ai_query.sql",
+            "type": "Query",
+            "owner": "geovacoco@gmail.com",
+            "createdAt": "Aug 04, 2026, 01:16 PM",
+            "updatedAt": "Aug 04, 2026, 01:22 PM",
+            "favorite": true,
+            "section": "workspace",
+            "preview": {
+              "kind": "query",
+              "language": "SQL",
+              "code": "SELECT region, COUNT(*) AS hogares,\n       ROUND(AVG(ingreso_mensual), 2) AS ingreso_prom\nFROM survey_lake.geih_2026\nWHERE periodo = '2026-Q1'\nGROUP BY region\nORDER BY ingreso_prom DESC;",
+              "rowsReturned": "6 filas • 142 ms"
+            }
+          },
+          {
+            "id": "item-6",
+            "name": "geih_ingresos_2026.table",
+            "type": "Table",
+            "owner": "geovacoco@gmail.com",
+            "createdAt": "Mar 18, 2026, 09:00 PM",
+            "updatedAt": "Aug 04, 2026, 01:11 PM",
+            "favorite": true,
+            "section": "workspace",
+            "preview": {
+              "kind": "table",
+              "columns": ["region", "hogares", "ingreso_prom", "tasa_ocupacion"],
+              "rows": [
+                ["Bogotá D.C.", "38,410", "$3,420,000", "64.2%"],
+                ["Antioquia", "29,180", "$2,890,500", "61.8%"],
+                ["Valle del Cauca", "22,905", "$2,615,000", "59.4%"],
+                ["Atlántico", "16,740", "$2,340,200", "57.1%"]
+              ]
+            }
+          },
+          {
+            "id": "item-7",
+            "name": "Informe_GEIH_Q1_2026.doc",
+            "type": "Document",
+            "owner": "geovacoco@gmail.com",
+            "createdAt": "Apr 11, 2026, 10:13 AM",
+            "updatedAt": "Apr 11, 2026, 10:13 AM",
+            "favorite": false,
+            "section": "workspace",
+            "preview": {
+              "kind": "document",
+              "docTitle": "Informe Ejecutivo — Encuesta de Hogares Q1 2026",
+              "sourceQuery": "ai_query.sql → geih_ingresos_2026.table",
+              "excerpt": "Documento generado automáticamente desde el Survey Lake. Consolida los indicadores de ingreso promedio y tasa de ocupación por región con trazabilidad directa a la consulta fuente."
+            }
+          },
+          {
+            "id": "item-8",
+            "name": "Delta Pandas",
+            "type": "Notebook",
+            "owner": "geovacoco@gmail.com",
+            "createdAt": "Mar 10, 2026, 05:50 PM",
+            "updatedAt": "Aug 04, 2026, 01:11 PM",
+            "favorite": false,
+            "section": "workspace",
+            "preview": {
+              "kind": "query",
+              "language": "Python",
+              "code": "import pandas as pd\ndf = survey_lake.load_table('geih_ingresos_2026')\ndf.groupby('region')['ingreso_prom'].mean()",
+              "rowsReturned": "Notebook sincronizado"
+            }
+          },
+          {
+            "id": "item-9",
+            "name": "2026-03-19.json",
+            "type": "File",
+            "owner": "geovacoco@gmail.com",
+            "createdAt": "Mar 18, 2026, 09:00 PM",
+            "updatedAt": "-",
+            "favorite": false,
+            "section": "workspace",
+            "preview": {
+              "kind": "query",
+              "language": "JSON",
+              "code": "{\n  \"dataset\": \"survey-lake\",\n  \"snapshot\": \"2026-03-19\",\n  \"tables\": 14,\n  \"status\": \"verified\"\n}",
+              "rowsReturned": "Archivo de metadatos"
+            }
+          },
+          {
+            "id": "item-10",
+            "name": "cruce_sectores_compartido.sql",
+            "type": "Query",
+            "owner": "analitica@geobots.io",
+            "createdAt": "Apr 02, 2026, 03:40 PM",
+            "updatedAt": "Apr 09, 2026, 11:05 AM",
+            "favorite": false,
+            "section": "shared",
+            "preview": {
+              "kind": "query",
+              "language": "SQL",
+              "code": "SELECT sector, SUM(encuestados) AS total\nFROM survey_lake.sectores_2026\nGROUP BY sector;",
+              "rowsReturned": "Compartido contigo (Solo lectura)"
+            }
+          },
+          {
+            "id": "item-11",
+            "name": "borrador_antiguo_2025.doc",
+            "type": "Document",
+            "owner": "geovacoco@gmail.com",
+            "createdAt": "Sep 08, 2025, 07:49 PM",
+            "updatedAt": "-",
+            "favorite": false,
+            "section": "trash",
+            "preview": {
+              "kind": "document",
+              "docTitle": "Borrador archivado 2025",
+              "sourceQuery": "Archivo en papelera",
+              "excerpt": "Este documento está en la papelera y puede restaurarse al Workspace principal."
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
