@@ -6,7 +6,7 @@
 export function renderGeoBotMascot() {
   return `
     <div class="gb-mascot-wrap" aria-hidden="true">
-      <svg class="gb-mascot-svg" width="186" height="148" viewBox="0 0 220 175" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <svg class="gb-mascot-svg" width="186" height="156" viewBox="0 -14 220 189" fill="none" xmlns="http://www.w3.org/2000/svg">
         <!-- Sombra suave en el suelo/lago -->
         <ellipse class="gb-mascot-shadow" cx="110" cy="158" rx="64" ry="10" fill="var(--color-navy)" opacity="0.22" />
 

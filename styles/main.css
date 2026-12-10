@@ -300,21 +300,21 @@ body {
 }
 
 .gb-btn-primary {
-  background-color: var(--color-navy);
+  background-color: var(--color-primary);
   color: #FFFFFF;
   border: 2px solid var(--color-navy);
-  box-shadow: 0 4px 0 #051124;
+  box-shadow: 0 4px 0 var(--color-navy), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 .gb-btn-primary:hover {
-  background-color: var(--color-primary);
+  background-color: #254BB5;
   transform: translateY(-1px);
-  box-shadow: 0 5px 0 #051124;
+  box-shadow: 0 5px 0 var(--color-navy), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .gb-btn-primary:active {
   transform: translateY(3px);
-  box-shadow: 0 1px 0 #051124;
+  box-shadow: 0 1px 0 var(--color-navy);
 }
 
 .gb-btn-outline {
@@ -455,17 +455,19 @@ body {
   display: flex;
   align-items: flex-end;
   gap: 1.5rem;
-  margin-top: 0.75rem;
+  margin-top: 1.6rem;
 }
 
 .gb-mascot-wrap {
   flex-shrink: 0;
+  padding-top: 0.35rem;
 }
 
 .gb-mascot-svg {
   display: block;
   width: 172px;
-  height: 136px;
+  height: 148px;
+  overflow: visible;
 }
 
 .gb-mascot-body {
@@ -484,7 +486,7 @@ body {
     transform: translateY(0);
   }
   50% {
-    transform: translateY(-7px);
+    transform: translateY(-5px);
   }
 }
 
