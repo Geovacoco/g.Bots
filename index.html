@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GeoBots — Survey Lake &amp; Workspace</title>
+    <link rel="icon" type="image/png" href="./source/logo.png" />
+    <link rel="stylesheet" href="./styles/main.css" />
+  </head>
+  <body>
+    <div id="app" aria-live="polite"></div>
+
+    <script type="module">
+      import { bootRenderingEngine } from './engine/renderer.js';
+
+      bootRenderingEngine({
+        dataUrl: './data/landing.data.json',
+        mountSelector: '#app'
+      }).catch((err) => {
+        console.error('[GeoBots Engine]', err);
+        document.getElementById('app').innerHTML = `
+          <div class="engine-error">
+            <h2>No se pudo iniciar el motor de renderización</h2>
+            <p>${err.message}</p>
+            <p>Asegúrate de abrir el proyecto mediante un servidor HTTP local (por ejemplo, <code>python -m http.server 8080</code>).</p>
+          </div>
+        `;
+      });
+    </script>
+  </body>
+</html>

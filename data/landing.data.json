@@ -1,0 +1,264 @@
+{
+  "meta": {
+    "id": "geobots-landing-v1",
+    "title": "GeoBots — Survey Lake & Workspace",
+    "description": "Capa 1 (Frontend público) basado en estructura declarativa para GeoBots Survey Lake.",
+    "layer": "landing",
+    "version": "1.0.0"
+  },
+  "themeRef": "./data/theme.tokens.json",
+  "authModal": {
+    "title": "Iniciar sesión en GeoBots",
+    "subtitle": "Accede a tu Workspace para guardar queries, tablas y documentos de tu Survey Lake.",
+    "emailLabel": "Correo electrónico",
+    "emailPlaceholder": "usuario@geobots.io",
+    "passwordLabel": "Contraseña",
+    "submitLabel": "Entrar al Workspace",
+    "secondaryActionLabel": "Continuar en modo vista previa",
+    "targetLayer": "workspace"
+  },
+  "sections": [
+    {
+      "id": "top-navbar",
+      "type": "navbar",
+      "props": {
+        "brand": {
+          "name": "GeoBots",
+          "logoSrc": "./source/logo.png",
+          "href": "#top"
+        },
+        "navItems": [
+          { "id": "soluciones", "label": "Soluciones", "href": "#subnav" },
+          {
+            "id": "productos",
+            "label": "Productos",
+            "children": [
+              {
+                "label": "Survey Lake",
+                "description": "Repositorio central de encuestas y tablas estructuradas.",
+                "href": "#subnav"
+              },
+              {
+                "label": "Query Workspace",
+                "description": "Guarda y versiona consultas SQL / AI sobre tus datos.",
+                "href": "#subnav"
+              },
+              {
+                "label": "Generador de Documentos",
+                "description": "Reportes automáticos a partir de tus tablas y análisis.",
+                "href": "#subnav"
+              }
+            ]
+          },
+          { "id": "sectores", "label": "Sectores", "href": "#subnav" },
+          { "id": "ia", "label": "IA", "href": "#subnav" },
+          { "id": "precios", "label": "Precios", "href": "#subnav" },
+          { "id": "recursos", "label": "Recursos", "href": "#subnav" }
+        ],
+        "actions": [
+          {
+            "id": "ai-quick-search",
+            "label": "Explorar IA de Survey Lake",
+            "variant": "icon",
+            "icon": "sparkles",
+            "actionType": "select-tab",
+            "target": "ia-geobots"
+          },
+          {
+            "id": "try-workspace",
+            "label": "Probar Survey Lake",
+            "variant": "outline",
+            "actionType": "open-signin",
+            "target": "workspace"
+          },
+          {
+            "id": "nav-signin",
+            "label": "Iniciar sesión",
+            "variant": "primary",
+            "actionType": "open-signin",
+            "target": "workspace"
+          }
+        ]
+      }
+    },
+    {
+      "id": "main-hero",
+      "type": "hero-split",
+      "props": {
+        "eyebrow": {
+          "logoSrc": "./source/logo.png",
+          "badge": "Survey Lake"
+        },
+        "headline": "Almacena, consulta\ny genera documentos\ndesde tu Survey Lake",
+        "subtitle": "Workspace seguro en la nube impulsado por IA para organizar queries, tablas y reportes automáticos de tus encuestas.",
+        "ctas": [
+          {
+            "id": "hero-signin",
+            "label": "Iniciar sesión",
+            "variant": "primary",
+            "actionType": "open-signin",
+            "target": "workspace"
+          },
+          {
+            "id": "hero-demo",
+            "label": "Probar GeoBots Workspace",
+            "variant": "outline",
+            "actionType": "select-tab",
+            "target": "tablas"
+          }
+        ],
+        "visualPreview": {
+          "workspaceLabel": "GeoBots",
+          "breadcrumb": "Workspace > Survey-Lake",
+          "sidebarActiveIndex": 2,
+          "items": [
+            { "name": "Gran Encuesta Integrada de Hogares", "kind": "folder", "meta": "Carpeta" },
+            { "name": "Survey-Lake / Tablas", "kind": "table", "meta": "Delta Table", "highlighted": true },
+            { "name": "ai_query.sql", "kind": "query", "meta": "Query guardada" },
+            { "name": "Reporte_Trimestral_2026.pdf", "kind": "doc", "meta": "Documento" },
+            { "name": "Dashboard_Indicadores", "kind": "folder", "meta": "Carpeta" }
+          ],
+          "topRightCard": {
+            "title": "Compartir \"Survey-Lake\"",
+            "subtitle": "Accesos del Workspace",
+            "members": [
+              { "initials": "GB", "name": "Equipo Analítica", "role": "Owner" },
+              { "initials": "SL", "name": "Survey Lake Bot", "role": "Editor" }
+            ],
+            "copyLabel": "Copiar enlace",
+            "doneLabel": "Listo"
+          },
+          "bottomCard": {
+            "checked": true,
+            "label": "Cifrado y trazabilidad de queries"
+          },
+          "shieldLabel": "G"
+        }
+      }
+    },
+    {
+      "id": "subnav",
+      "type": "floating-subnav",
+      "props": {
+        "defaultActiveId": "ia-geobots",
+        "tabs": [
+          {
+            "id": "ia-geobots",
+            "label": "IA en GeoBots",
+            "previewOverride": {
+              "breadcrumb": "Workspace > Survey-Lake",
+              "items": [
+                { "name": "Gran Encuesta Integrada de Hogares", "kind": "folder", "meta": "Carpeta" },
+                { "name": "Survey-Lake / Tablas", "kind": "table", "meta": "Delta Table", "highlighted": true },
+                { "name": "ai_query.sql", "kind": "query", "meta": "Query IA" },
+                { "name": "Reporte_Trimestral_2026.pdf", "kind": "doc", "meta": "Documento" },
+                { "name": "Dashboard_Indicadores", "kind": "folder", "meta": "Carpeta" }
+              ],
+              "topRightCard": {
+                "title": "Compartir \"Survey-Lake\"",
+                "subtitle": "Accesos del Workspace",
+                "members": [
+                  { "initials": "GB", "name": "Equipo Analítica", "role": "Owner" },
+                  { "initials": "SL", "name": "Survey Lake Bot", "role": "Editor" }
+                ],
+                "copyLabel": "Copiar enlace",
+                "doneLabel": "Listo"
+              },
+              "bottomCard": {
+                "checked": true,
+                "label": "Cifrado y trazabilidad de queries"
+              }
+            }
+          },
+          {
+            "id": "almacenar",
+            "label": "Almacenar",
+            "previewOverride": {
+              "breadcrumb": "Workspace > Users > Proyectos",
+              "items": [
+                { "name": "Gran Encuesta Integrada de Hogares", "kind": "folder", "meta": "12 tablas", "highlighted": true },
+                { "name": "Survey-Lake", "kind": "folder", "meta": "Repositorio" },
+                { "name": "2026-03-19.json", "kind": "doc", "meta": "JSON" },
+                { "name": "Drafts", "kind": "folder", "meta": "Borradores" },
+                { "name": "Delta Pandas", "kind": "query", "meta": "Notebook" }
+              ],
+              "bottomCard": {
+                "checked": true,
+                "label": "Versionado automático en Survey Lake"
+              }
+            }
+          },
+          {
+            "id": "tablas",
+            "label": "Tablas y Queries",
+            "previewOverride": {
+              "breadcrumb": "Workspace > Survey-Lake > Queries",
+              "items": [
+                { "name": "ai_query.sql", "kind": "query", "meta": "Ejecutada hoy", "highlighted": true },
+                { "name": "geih_ingresos_2026.table", "kind": "table", "meta": "148k filas" },
+                { "name": "cruce_hogares_region.sql", "kind": "query", "meta": "Guardada" },
+                { "name": "indicadores_empleo.table", "kind": "table", "meta": "Delta Table" },
+                { "name": "export_resumen.sql", "kind": "query", "meta": "Programada" }
+              ],
+              "bottomCard": {
+                "checked": true,
+                "label": "Historial de queries sincronizado"
+              }
+            }
+          },
+          {
+            "id": "documentos",
+            "label": "Documentos",
+            "previewOverride": {
+              "breadcrumb": "Workspace > Documentos Generados",
+              "items": [
+                { "name": "Informe_GEIH_Q1_2026.pdf", "kind": "doc", "meta": "Generado", "highlighted": true },
+                { "name": "Ficha_Tecnica_Encuesta.docx", "kind": "doc", "meta": "Plantilla" },
+                { "name": "Anexo_Tablas_Cruzadas.xlsx", "kind": "table", "meta": "Exportado" },
+                { "name": "Resumen_Ejecutivo_IA.md", "kind": "doc", "meta": "Borrador" },
+                { "name": "Presentacion_Resultados.pdf", "kind": "doc", "meta": "Listo" }
+              ],
+              "bottomCard": {
+                "checked": true,
+                "label": "Generación reproducible desde tablas"
+              }
+            }
+          },
+          {
+            "id": "seguridad",
+            "label": "Seguridad",
+            "previewOverride": {
+              "breadcrumb": "Workspace > Seguridad y Permisos",
+              "items": [
+                { "name": "Control_Acceso_RBAC.policy", "kind": "doc", "meta": "Activo", "highlighted": true },
+                { "name": "Auditoria_Queries_2026.table", "kind": "table", "meta": "Logs" },
+                { "name": "Llaves_Cifrado_Lake", "kind": "folder", "meta": "Protegido" },
+                { "name": "Permisos_Survey_Lake", "kind": "folder", "meta": "Equipo" }
+              ],
+              "bottomCard": {
+                "checked": true,
+                "label": "Cifrado adicional extremo a extremo"
+              }
+            }
+          },
+          {
+            "id": "preguntas",
+            "label": "Preguntas frecuentes",
+            "previewOverride": {
+              "breadcrumb": "Workspace > Centro de Ayuda",
+              "items": [
+                { "name": "Guia_Inicio_Survey_Lake.md", "kind": "doc", "meta": "Guía", "highlighted": true },
+                { "name": "Conectar_Tablas_Delta.sql", "kind": "query", "meta": "Ejemplo" },
+                { "name": "Plantillas_Documentos", "kind": "folder", "meta": "Recursos" }
+              ],
+              "bottomCard": {
+                "checked": true,
+                "label": "Documentación técnica en Consolas"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

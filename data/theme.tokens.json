@@ -1,0 +1,41 @@
+{
+  "name": "GeoBots Design Tokens",
+  "sources": {
+    "palette": "paleta_color.txt",
+    "font": "font.txt",
+    "logo": "source/logo.png"
+  },
+  "colors": {
+    "navy": "#0B1F3B",
+    "primary": "#1E3A8A",
+    "accent": "#38BDF8",
+    "coral": "#EF4444",
+    "surfaceMuted": "#F3F4F6",
+    "surfaceBase": "#FFFFFF",
+    "textPrimary": "#0B1F3B",
+    "textSecondary": "#475569",
+    "borderSubtle": "#E2E8F0"
+  },
+  "typography": {
+    "fontFamily": "Consolas, 'Courier New', monospace",
+    "scale": {
+      "xs": "0.75rem",
+      "sm": "0.875rem",
+      "base": "1rem",
+      "lg": "1.125rem",
+      "xl": "1.25rem",
+      "hero": "clamp(2.25rem, 4vw, 3.65rem)"
+    }
+  },
+  "radii": {
+    "sm": "0.5rem",
+    "md": "0.875rem",
+    "lg": "1.25rem",
+    "pill": "9999px"
+  },
+  "shadows": {
+    "card": "0 12px 32px rgba(11, 31, 59, 0.08)",
+    "floating": "0 18px 44px rgba(11, 31, 59, 0.12)",
+    "pill": "0 8px 28px rgba(11, 31, 59, 0.09)"
+  }
+}
