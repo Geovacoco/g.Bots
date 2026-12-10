@@ -11,8 +11,20 @@ export function applyThemeTokens(tokens) {
     });
   }
 
-  if (tokens?.typography?.fontFamily) {
+  if (tokens?.typography?.googleFontsUrl) {
+    injectFontStylesheet(tokens.typography.googleFontsUrl);
+  }
+
+  if (tokens?.typography?.fontUi) {
+    root.style.setProperty('--font-ui', tokens.typography.fontUi);
+    root.style.setProperty('--font-base', tokens.typography.fontUi);
+  } else if (tokens?.typography?.fontFamily) {
+    root.style.setProperty('--font-ui', tokens.typography.fontFamily);
     root.style.setProperty('--font-base', tokens.typography.fontFamily);
+  }
+
+  if (tokens?.typography?.fontMono) {
+    root.style.setProperty('--font-mono', tokens.typography.fontMono);
   }
 
   if (tokens?.typography?.scale) {
@@ -32,6 +44,15 @@ export function applyThemeTokens(tokens) {
       root.style.setProperty(`--shadow-${camelToKebab(key)}`, value);
     });
   }
+}
+
+function injectFontStylesheet(href) {
+  if (document.querySelector(`link[data-gb-font="${href}"]`)) return;
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = href;
+  link.dataset.gbFont = href;
+  document.head.appendChild(link);
 }
 
 function camelToKebab(str) {

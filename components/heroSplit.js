@@ -158,9 +158,10 @@ function buildPreviewMarkup(preview) {
       <!-- Floating Shield Badge (Bottom-Right) -->
       <div class="gb-float-shield" aria-hidden="true">
         <svg viewBox="0 0 64 74" width="60" height="70" fill="none">
-          <path d="M32 3L59 14V34C59 51.5 47.4 64.5 32 71C16.6 64.5 5 51.5 5 34V14L32 3Z" fill="var(--color-primary)"/>
-          <path d="M32 3L59 14V34C59 51.5 47.4 64.5 32 71V3Z" fill="var(--color-navy)" opacity="0.32"/>
-          <text x="32" y="45" text-anchor="middle" fill="#FFFFFF" font-family="Consolas, monospace" font-weight="700" font-size="26">${preview.shieldLabel || 'G'}</text>
+          <path d="M32 3L59 14V34C59 51.5 47.4 64.5 32 71C16.6 64.5 5 51.5 5 34V14L32 3Z" fill="var(--color-navy)" stroke="var(--color-accent)" stroke-width="2.5"/>
+          <path d="M32 4.5L57.5 15V34C57.5 50.6 46.6 63.1 32 69.5V4.5Z" fill="var(--color-primary)" opacity="0.65"/>
+          <circle cx="48" cy="18" r="4" fill="var(--color-coral)"/>
+          <text x="32" y="45" text-anchor="middle" fill="#FFFFFF" font-family="var(--font-mono)" font-weight="700" font-size="25">${preview.shieldLabel || 'G'}</text>
         </svg>
       </div>
     </div>
