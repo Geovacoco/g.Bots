@@ -1,10 +1,10 @@
 {
   "meta": {
-    "id": "geobots-workspace-v2",
+    "id": "geobots-workspace-v3",
     "title": "GeoBots Workspace — Survey Lake",
-    "description": "Capa 2 (Workspace estilo Studio + Grid visual) para crear y organizar queries, tablas y documentos del Survey Lake.",
+    "description": "Capa 2 (Workspace jerárquico por carpetas) con acceso a queries, scripts, tablas, Excel y Word del Survey Lake.",
     "layer": "workspace",
-    "version": "2.0.0"
+    "version": "3.0.0"
   },
   "themeRef": "./data/theme.tokens.json",
   "sections": [
@@ -18,208 +18,258 @@
           "badge": "Survey Lake",
           "initials": "G"
         },
-        "studio": {
-          "tabs": [
-            {
-              "id": "Query",
-              "label": "Query",
-              "cardTitle": "Nueva Query",
-              "placeholder": "Nombre de la query (ej. ingresos_geih.sql)",
-              "modes": [
-                { "id": "sql", "label": "SQL Directo", "visual": "sql" },
-                { "id": "ai", "label": "Asistente IA", "visual": "ai" }
-              ],
-              "ctaLabel": "Crear Query",
-              "defaultName": "nueva_query.sql"
-            },
-            {
-              "id": "Table",
-              "label": "Tabla",
-              "cardTitle": "Nueva Tabla",
-              "placeholder": "Nombre de la tabla (ej. geih_2026)",
-              "modes": [
-                { "id": "lake", "label": "Survey Lake", "visual": "table" },
-                { "id": "view", "label": "Vista Cruzada", "visual": "grid" }
-              ],
-              "ctaLabel": "Crear Tabla",
-              "defaultName": "tabla_encuesta.table"
-            },
-            {
-              "id": "Document",
-              "label": "Documento",
-              "cardTitle": "Nuevo Documento",
-              "placeholder": "Nombre del reporte (ej. Informe_Q1.doc)",
-              "modes": [
-                { "id": "report", "label": "Informe PDF", "visual": "doc" },
-                { "id": "sheet", "label": "Ficha Técnica", "visual": "summary" }
-              ],
-              "ctaLabel": "Generar Documento",
-              "defaultName": "Informe_Survey_Lake.doc"
-            }
-          ],
-          "privacyNote": "Solo tú puedes ver tus proyectos por defecto.",
-          "secondaryCard": {
-            "description": "Configura tu catálogo del Survey Lake para conectar encuestas, tablas y plantillas de documentos.",
-            "ctaLabel": "Configurar Survey Lake"
-          }
-        },
-        "topTabs": [
-          { "id": "recent", "label": "Recientes" },
-          { "id": "workspace", "label": "Tu Workspace" },
-          { "id": "tables", "label": "Survey Lake" },
-          { "id": "documents", "label": "Documentos" },
-          { "id": "favorites", "label": "Favoritos" }
+        "leftNav": [
+          { "id": "workspace", "label": "Workspace", "icon": "folder" },
+          { "id": "survey-lake", "label": "Survey Lake", "icon": "database" },
+          { "id": "documents", "label": "Documentos", "icon": "doc" },
+          { "id": "favorites", "label": "Favoritos", "icon": "star" }
         ],
-        "searchPlaceholder": "Buscar proyectos, queries, tablas...",
+        "studio": {
+          "rootCreate": {
+            "cardTitle": "Nueva Carpeta",
+            "placeholder": "Nombre de la carpeta (ej. Encuesta_2026)",
+            "ctaLabel": "Crear Carpeta",
+            "defaultName": "Nueva_Carpeta"
+          },
+          "folderCreateTabs": [
+            { "id": "Query", "label": "Query", "placeholder": "ej. ingresos_region.sql", "defaultName": "nueva_query.sql" },
+            { "id": "Script", "label": "Script", "placeholder": "ej. limpieza_datos.py", "defaultName": "script_survey.py" },
+            { "id": "Table", "label": "Tabla", "placeholder": "ej. geih_resumen.table", "defaultName": "tabla_encuesta.table" },
+            { "id": "Excel", "label": "Excel", "placeholder": "ej. Cuadros_Salida.xlsx", "defaultName": "Cuadros_Salida.xlsx" },
+            { "id": "Word", "label": "Word", "placeholder": "ej. Informe_Ejecutivo.docx", "defaultName": "Informe_Ejecutivo.docx" }
+          ],
+          "privacyNote": "Solo tú puedes ver tus carpetas por defecto."
+        },
+        "searchPlaceholder": "Buscar carpetas, queries, scripts, tablas...",
         "tutorialCard": {
-          "title": "Aprende sobre GeoBots Survey Lake",
+          "title": "Abre una carpeta para explorar su contenido",
           "linkLabel": "Guía rápida"
         },
-        "items": [
+        "folders": [
           {
-            "id": "item-1",
+            "id": "folder-survey-lake",
             "name": "Survey-Lake",
             "type": "Folder",
             "owner": "geovacoco@gmail.com",
             "roleLabel": "Owner",
             "relativeTime": "just now",
-            "createdAt": "Apr 10, 2026",
-            "updatedAt": "just now",
             "favorite": true,
-            "section": "workspace",
-            "preview": {
-              "kind": "folder",
-              "summary": "Repositorio principal del Survey Lake con tablas Delta, queries guardadas y plantillas de documentos.",
-              "stats": ["14 tablas", "9 queries", "4 documentos"]
-            }
+            "description": "Repositorio central con queries SQL, tablas maestras y salidas en Excel/Word.",
+            "children": [
+              {
+                "id": "file-ai-query",
+                "name": "ai_query.sql",
+                "type": "Query",
+                "owner": "geovacoco@gmail.com",
+                "roleLabel": "Owner",
+                "relativeTime": "hace 4 min",
+                "favorite": true,
+                "preview": {
+                  "kind": "query",
+                  "language": "SQL",
+                  "code": "SELECT region, COUNT(*) AS hogares,\n       ROUND(AVG(ingreso_mensual), 2) AS ingreso_prom\nFROM survey_lake.geih_2026\nWHERE periodo = '2026-Q1'\nGROUP BY region\nORDER BY ingreso_prom DESC;",
+                  "rowsReturned": "6 filas • 142 ms"
+                }
+              },
+              {
+                "id": "file-geih-table",
+                "name": "geih_ingresos_2026.table",
+                "type": "Table",
+                "owner": "geovacoco@gmail.com",
+                "roleLabel": "Owner",
+                "relativeTime": "ayer",
+                "favorite": true,
+                "preview": {
+                  "kind": "table",
+                  "columns": ["region", "hogares", "ingreso_prom", "ocupacion"],
+                  "rows": [
+                    ["Bogotá D.C.", "38,410", "$3,420,000", "64.2%"],
+                    ["Antioquia", "29,180", "$2,890,500", "61.8%"],
+                    ["Valle del Cauca", "22,905", "$2,615,000", "59.4%"],
+                    ["Atlántico", "16,740", "$2,340,200", "57.1%"]
+                  ]
+                }
+              },
+              {
+                "id": "file-script-etl",
+                "name": "etl_expansion.py",
+                "type": "Script",
+                "owner": "geovacoco@gmail.com",
+                "roleLabel": "Owner",
+                "relativeTime": "hace 2 días",
+                "favorite": false,
+                "preview": {
+                  "kind": "query",
+                  "language": "Python Script",
+                  "code": "import pandas as pd\n\ndf = survey_lake.load('geih_ingresos_2026')\ndf['ingreso_expandido'] = df['ingreso_prom'] * df['factor_exp']\ndf.to_excel('Cuadros_GEIH_Q1.xlsx', index=False)",
+                  "rowsReturned": "Última ejecución: OK (1.8s)"
+                }
+              },
+              {
+                "id": "file-excel-q1",
+                "name": "Cuadros_GEIH_Q1.xlsx",
+                "type": "Excel",
+                "owner": "geovacoco@gmail.com",
+                "roleLabel": "Owner",
+                "relativeTime": "hace 2 días",
+                "favorite": true,
+                "preview": {
+                  "kind": "table",
+                  "columns": ["Hoja", "Filas", "Origen", "Estado"],
+                  "rows": [
+                    ["Resumen_Nacional", "24", "ai_query.sql", "Actualizado"],
+                    ["Ingresos_Region", "32", "geih_ingresos_2026", "Actualizado"],
+                    ["Tasas_Ocupacion", "18", "etl_expansion.py", "Verificado"]
+                  ]
+                }
+              },
+              {
+                "id": "file-word-informe",
+                "name": "Informe_GEIH_Q1_2026.docx",
+                "type": "Word",
+                "owner": "geovacoco@gmail.com",
+                "roleLabel": "Owner",
+                "relativeTime": "hace 3 días",
+                "favorite": false,
+                "preview": {
+                  "kind": "document",
+                  "docTitle": "Informe Ejecutivo — Encuesta de Hogares Q1 2026",
+                  "sourceQuery": "ai_query.sql → geih_ingresos_2026.table",
+                  "excerpt": "Documento Word generado automáticamente desde el Survey Lake con tablas cruzadas, gráficos de ingresos y conclusiones metodológicas."
+                }
+              }
+            ]
           },
           {
-            "id": "item-2",
-            "name": "Survey-Query",
-            "type": "Query",
-            "owner": "geovacoco@gmail.com",
-            "roleLabel": "Owner",
-            "relativeTime": "hace 4 minutos",
-            "createdAt": "Aug 04, 2026",
-            "updatedAt": "hace 4 minutos",
-            "favorite": true,
-            "section": "workspace",
-            "preview": {
-              "kind": "query",
-              "language": "SQL",
-              "code": "SELECT region, COUNT(*) AS hogares,\n       ROUND(AVG(ingreso_mensual), 2) AS ingreso_prom\nFROM survey_lake.geih_2026\nWHERE periodo = '2026-Q1'\nGROUP BY region\nORDER BY ingreso_prom DESC;",
-              "rowsReturned": "6 filas • 142 ms"
-            }
-          },
-          {
-            "id": "item-3",
-            "name": "geih_ingresos_2026",
-            "type": "Table",
-            "owner": "geovacoco@gmail.com",
-            "roleLabel": "Owner",
-            "relativeTime": "ayer",
-            "createdAt": "Mar 18, 2026",
-            "updatedAt": "ayer",
-            "favorite": true,
-            "section": "workspace",
-            "preview": {
-              "kind": "table",
-              "columns": ["region", "hogares", "ingreso_prom", "ocupacion"],
-              "rows": [
-                ["Bogotá D.C.", "38,410", "$3,420,000", "64.2%"],
-                ["Antioquia", "29,180", "$2,890,500", "61.8%"],
-                ["Valle del Cauca", "22,905", "$2,615,000", "59.4%"],
-                ["Atlántico", "16,740", "$2,340,200", "57.1%"]
-              ]
-            }
-          },
-          {
-            "id": "item-4",
-            "name": "Informe_GEIH_Q1_2026",
-            "type": "Document",
-            "owner": "geovacoco@gmail.com",
-            "roleLabel": "Owner",
-            "relativeTime": "hace 2 días",
-            "createdAt": "Apr 11, 2026",
-            "updatedAt": "hace 2 días",
-            "favorite": false,
-            "section": "workspace",
-            "preview": {
-              "kind": "document",
-              "docTitle": "Informe Ejecutivo — Encuesta de Hogares Q1 2026",
-              "sourceQuery": "Survey-Query → geih_ingresos_2026",
-              "excerpt": "Documento generado automáticamente desde el Survey Lake. Consolida los indicadores de ingreso promedio y tasa de ocupación por región con trazabilidad directa a la consulta fuente."
-            }
-          },
-          {
-            "id": "item-5",
+            "id": "folder-geih",
             "name": "Gran Encuesta Hogares",
             "type": "Folder",
             "owner": "geovacoco@gmail.com",
             "roleLabel": "Owner",
-            "relativeTime": "8 jun",
-            "createdAt": "Aug 26, 2025",
-            "updatedAt": "8 jun",
+            "relativeTime": "ayer",
             "favorite": true,
-            "section": "workspace",
-            "preview": {
-              "kind": "folder",
-              "summary": "Microdatos estructurados de la GEIH listos para cruce por región, ingresos y ocupación.",
-              "stats": ["12 particiones", "148,420 registros", "Q1 2026"]
-            }
+            "description": "Microdatos, validaciones y scripts de limpieza de la GEIH.",
+            "children": [
+              {
+                "id": "file-geih-clean",
+                "name": "limpieza_hogares.py",
+                "type": "Script",
+                "owner": "geovacoco@gmail.com",
+                "roleLabel": "Owner",
+                "relativeTime": "ayer",
+                "favorite": false,
+                "preview": {
+                  "kind": "query",
+                  "language": "Python Script",
+                  "code": "df = survey_lake.read_raw('geih_raw_2026')\ndf = df.dropna(subset=['id_hogar', 'region'])\nsurvey_lake.save_table(df, 'geih_limpia_2026')",
+                  "rowsReturned": "148,420 registros validados"
+                }
+              },
+              {
+                "id": "file-geih-cruces",
+                "name": "cruce_ocupacion.sql",
+                "type": "Query",
+                "owner": "geovacoco@gmail.com",
+                "roleLabel": "Owner",
+                "relativeTime": "hace 5 días",
+                "favorite": false,
+                "preview": {
+                  "kind": "query",
+                  "language": "SQL",
+                  "code": "SELECT sector, COUNT(*) AS personas\nFROM survey_lake.geih_limpia_2026\nGROUP BY sector\nORDER BY personas DESC;",
+                  "rowsReturned": "12 sectores"
+                }
+              },
+              {
+                "id": "file-geih-ficha",
+                "name": "Ficha_Tecnica_GEIH.docx",
+                "type": "Word",
+                "owner": "geovacoco@gmail.com",
+                "roleLabel": "Owner",
+                "relativeTime": "8 jun",
+                "favorite": true,
+                "preview": {
+                  "kind": "document",
+                  "docTitle": "Ficha Técnica Metodológica — GEIH",
+                  "sourceQuery": "cruce_ocupacion.sql",
+                  "excerpt": "Especificación del marco muestral, factores de expansión y variables derivadas de la Gran Encuesta Integrada de Hogares."
+                }
+              }
+            ]
           },
           {
-            "id": "item-6",
-            "name": "Delta Pandas",
-            "type": "Notebook",
-            "owner": "geovacoco@gmail.com",
-            "roleLabel": "Owner",
-            "relativeTime": "10 mar",
-            "createdAt": "Mar 10, 2026",
-            "updatedAt": "10 mar",
-            "favorite": false,
-            "section": "workspace",
-            "preview": {
-              "kind": "query",
-              "language": "Python",
-              "code": "import pandas as pd\ndf = survey_lake.load_table('geih_ingresos_2026')\ndf.groupby('region')['ingreso_prom'].mean()",
-              "rowsReturned": "Notebook sincronizado"
-            }
-          },
-          {
-            "id": "item-7",
+            "id": "folder-dashboard",
             "name": "Dashboard Indicadores",
             "type": "Folder",
             "owner": "geovacoco@gmail.com",
             "roleLabel": "Owner",
-            "relativeTime": "27 feb",
-            "createdAt": "Feb 27, 2026",
-            "updatedAt": "27 feb",
+            "relativeTime": "hace 3 días",
             "favorite": false,
-            "section": "workspace",
-            "preview": {
-              "kind": "folder",
-              "summary": "Tableros y vistas ejecutivas conectadas al Survey Lake.",
-              "stats": ["3 tableros activos"]
-            }
+            "description": "Tablas agregadas y entregables ejecutivos listos para publicación.",
+            "children": [
+              {
+                "id": "file-dash-table",
+                "name": "kpi_mensual.table",
+                "type": "Table",
+                "owner": "geovacoco@gmail.com",
+                "roleLabel": "Owner",
+                "relativeTime": "hace 3 días",
+                "favorite": false,
+                "preview": {
+                  "kind": "table",
+                  "columns": ["mes", "muestra", "cobertura", "variacion"],
+                  "rows": [
+                    ["2026-01", "48,200", "98.4%", "+1.2%"],
+                    ["2026-02", "49,810", "98.9%", "+0.8%"],
+                    ["2026-03", "50,410", "99.1%", "+1.5%"]
+                  ]
+                }
+              },
+              {
+                "id": "file-dash-excel",
+                "name": "Anexo_KPIs_2026.xlsx",
+                "type": "Excel",
+                "owner": "geovacoco@gmail.com",
+                "roleLabel": "Owner",
+                "relativeTime": "hace 4 días",
+                "favorite": false,
+                "preview": {
+                  "kind": "table",
+                  "columns": ["Pestaña", "KPIs", "Fuente"],
+                  "rows": [
+                    ["KPI_Mensual", "14", "kpi_mensual.table"],
+                    ["Serie_Historica", "36", "Survey-Lake"]
+                  ]
+                }
+              }
+            ]
           },
           {
-            "id": "item-8",
-            "name": "Ficha_Tecnica_2026",
-            "type": "Document",
+            "id": "folder-drafts",
+            "name": "Borradores",
+            "type": "Folder",
             "owner": "geovacoco@gmail.com",
             "roleLabel": "Owner",
             "relativeTime": "18 mar",
-            "createdAt": "Mar 18, 2026",
-            "updatedAt": "18 mar",
             "favorite": false,
-            "section": "workspace",
-            "preview": {
-              "kind": "document",
-              "docTitle": "Ficha Técnica Metodológica — Survey Lake",
-              "sourceQuery": "geih_ingresos_2026",
-              "excerpt": "Especificación del universo muestral, factores de expansión y diccionario de variables del Survey Lake."
-            }
+            "description": "Espacio de pruebas rápidas para queries y documentos en progreso.",
+            "children": [
+              {
+                "id": "file-draft-sql",
+                "name": "test_filtro.sql",
+                "type": "Query",
+                "owner": "geovacoco@gmail.com",
+                "roleLabel": "Owner",
+                "relativeTime": "18 mar",
+                "favorite": false,
+                "preview": {
+                  "kind": "query",
+                  "language": "SQL",
+                  "code": "SELECT * FROM survey_lake.geih_2026 LIMIT 10;",
+                  "rowsReturned": "Borrador"
+                }
+              }
+            ]
           }
         ]
       }
