@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 import time
 from datetime import datetime
@@ -620,6 +621,53 @@ class WorkspaceStore:
             self._meta["favorites"] = [fid for fid in self._meta.get("favorites", []) if fid != file_id]
             self._save_meta()
         return True
+
+    def delete_folder(self, folder_id: str) -> dict[str, Any]:
+        """Delete a user-created folder and all its files from disk and metadata."""
+        if folder_id.startswith("folder-survey-") or folder_id == "folder-lake-catalog":
+            raise PermissionError("Las carpetas del Survey Lake y del Catálogo son de solo lectura y no se pueden eliminar.")
+
+        with self._lock:
+            folder_rec = next((f for f in self._meta["folders"] if f["id"] == folder_id), None)
+            if folder_rec is None:
+                raise KeyError(f"Carpeta no encontrada: {folder_id}")
+
+            child_files = [f for f in self._meta["files"] if f["folder_id"] == folder_id]
+            removed_file_ids = {f["id"] for f in child_files}
+
+            # Delete child files on disk
+            storage_resolved = self.storage_root.resolve()
+            for f in child_files:
+                fpath = (self.storage_root / f["rel_path"]).resolve()
+                if str(fpath).startswith(str(storage_resolved)) and fpath.exists():
+                    fpath.unlink()
+
+            # Delete the folder directory on disk if inside storage_root
+            slug = folder_rec.get("slug") or sanitize_slug(folder_rec["name"])
+            folder_dir = (self.storage_root / slug).resolve()
+            if (
+                folder_dir != storage_resolved
+                and str(folder_dir).startswith(str(storage_resolved))
+                and folder_dir.exists()
+                and folder_dir.is_dir()
+            ):
+                shutil.rmtree(folder_dir)
+
+            # Clean metadata
+            self._meta["folders"] = [f for f in self._meta["folders"] if f["id"] != folder_id]
+            self._meta["files"] = [f for f in self._meta["files"] if f["folder_id"] != folder_id]
+            self._meta["favorites"] = [
+                fid for fid in self._meta.get("favorites", [])
+                if fid != folder_id and fid not in removed_file_ids
+            ]
+            self._save_meta()
+
+        return {
+            "deleted": True,
+            "id": folder_id,
+            "name": folder_rec["name"],
+            "removed_files": len(removed_file_ids),
+        }
 
     def toggle_favorite(self, item_id: str) -> bool:
         with self._lock:

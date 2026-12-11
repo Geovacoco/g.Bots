@@ -146,6 +146,24 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     return state.folders.find((f) => f.id === state.openFolderId) || null;
   }
 
+  function isLakeFolder(folder) {
+    if (!folder) return false;
+    return (
+      folder.source === 'lake' ||
+      folder.source === 'catalog' ||
+      String(folder.id || '').startsWith('folder-survey-') ||
+      folder.id === 'folder-lake-catalog'
+    );
+  }
+
+  function getWorkspaceFolders() {
+    return state.folders.filter((f) => !isLakeFolder(f));
+  }
+
+  function getLakeFolders() {
+    return state.folders.filter((f) => isLakeFolder(f));
+  }
+
   function getAllFilesWithFolder() {
     return state.folders.flatMap((folder) =>
       folder.children.map((file) => ({
@@ -157,10 +175,12 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
   }
 
   function updateNavCounts() {
+    const wsFolders = getWorkspaceFolders();
+    const lakeFolders = getLakeFolders();
     const allFiles = getAllFilesWithFolder();
     const counts = {
-      workspace: state.folders.length,
-      'survey-lake': allFiles.filter((f) => ['Query', 'Script', 'Table'].includes(f.type)).length,
+      workspace: wsFolders.length,
+      'survey-lake': lakeFolders.length,
       documents: allFiles.filter((f) => ['Excel', 'Word'].includes(f.type)).length,
       favorites:
         state.folders.filter((f) => f.favorite).length +
@@ -172,33 +192,108 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     });
   }
 
+  function isRemovableItem(item) {
+    if (!item) return false;
+    if (item.source === 'lake' || item.source === 'catalog') return false;
+    if (isLive) return item.source === 'workspace';
+    return true;
+  }
+
+  async function handleRemoveItem(id, kind) {
+    if (kind === 'folder') {
+      const folder = state.folders.find((f) => f.id === id);
+      if (!folder || !isRemovableItem(folder)) return;
+      const count = folder.children?.length || 0;
+      const msg =
+        count > 0
+          ? `¿Eliminar la carpeta "${folder.name}" y sus ${count} archivo(s) del disco?`
+          : `¿Eliminar la carpeta "${folder.name}"?`;
+      if (!window.confirm(msg)) return;
+
+      try {
+        if (isLive) {
+          await workspaceApi.deleteFolder(folder.id);
+        }
+        state.folders = state.folders.filter((f) => f.id !== folder.id);
+        if (state.openFolderId === folder.id) {
+          state.openFolderId = null;
+          state.selectedFileId = null;
+        }
+        renderAll();
+        showToast(`Carpeta eliminada: ${folder.name}`);
+      } catch (err) {
+        showToast(`Error eliminando carpeta: ${err.message}`);
+      }
+      return;
+    }
+
+    const file = getAllFilesWithFolder().find((f) => f.id === id);
+    if (!file || !isRemovableItem(file)) return;
+    if (!window.confirm(`¿Eliminar el archivo "${file.name}"?`)) return;
+
+    try {
+      if (isLive) {
+        await workspaceApi.deleteFile(file.id);
+      }
+      for (const f of state.folders) {
+        f.children = f.children.filter((c) => c.id !== file.id);
+      }
+      if (state.selectedFileId === file.id) {
+        state.selectedFileId = null;
+      }
+      state.runResults.delete(file.id);
+      renderAll();
+      showToast(`Archivo eliminado: ${file.name}`);
+    } catch (err) {
+      showToast(`Error eliminando archivo: ${err.message}`);
+    }
+  }
+
   function renderBreadcrumbs() {
     const openFolder = getOpenFolder();
     const navMeta = leftNav.find((n) => n.id === state.activeNav);
 
-    if (state.activeNav === 'workspace' && openFolder) {
+    if ((state.activeNav === 'workspace' || state.activeNav === 'survey-lake') && openFolder) {
+      const rootLabel = state.activeNav === 'survey-lake' ? 'Survey Lake' : 'Workspace';
+      const itemUnit = state.activeNav === 'survey-lake' ? 'tablas' : 'archivos';
+      const canDeleteFolder = isRemovableItem(openFolder);
       breadcrumbsEl.innerHTML = `
-        <button type="button" class="ws-back-btn" data-go-root title="Volver a carpetas">
+        <button type="button" class="ws-back-btn" data-go-root title="Volver a ${rootLabel}">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <polyline points="15 18 9 12 15 6" />
           </svg>
-          <span>Workspace</span>
+          <span>${rootLabel}</span>
         </button>
         <span class="ws-crumb-sep">/</span>
-        <span class="ws-crumb-active">${openFolder.name}</span>
-        <span class="ws-crumb-count">${openFolder.children.length} archivos</span>
+        <span class="ws-crumb-active">${escapeHtml(openFolder.name)}</span>
+        <span class="ws-crumb-count">${openFolder.children.length} ${itemUnit}</span>
+        ${
+          canDeleteFolder
+            ? `<button type="button" class="ws-crumb-delete-btn" data-delete-open-folder title="Eliminar esta carpeta">
+                 ${getTrashSvg()}
+                 <span>Eliminar carpeta</span>
+               </button>`
+            : ''
+        }
       `;
       breadcrumbsEl.querySelector('[data-go-root]')?.addEventListener('click', () => {
         state.openFolderId = null;
         state.selectedFileId = null;
         renderAll();
       });
+      breadcrumbsEl.querySelector('[data-delete-open-folder]')?.addEventListener('click', () => {
+        handleRemoveItem(openFolder.id, 'folder');
+      });
     } else {
+      const countText =
+        state.activeNav === 'workspace'
+          ? `${getWorkspaceFolders().length} carpetas`
+          : state.activeNav === 'survey-lake'
+            ? `${getLakeFolders().length} fuentes · ${lakeStatus?.lakeRoot || 'C:\\datos\\lake'}`
+            : 'Vista filtrada';
       breadcrumbsEl.innerHTML = `
         <h1 class="ws-view-heading">${navMeta?.label || 'Workspace'}</h1>
-        <span class="ws-crumb-count">${
-          state.activeNav === 'workspace' ? `${state.folders.length} carpetas` : 'Vista filtrada'
-        }</span>
+        <span class="ws-crumb-count">${escapeHtml(countText)}</span>
       `;
     }
   }
@@ -206,8 +301,63 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
   function renderStudioCard() {
     const openFolder = getOpenFolder();
 
-    // Si estamos en raíz de Workspace (sin carpeta abierta): crear Carpeta
-    if (!openFolder) {
+    // Si estamos en la sección Survey Lake: mostrar estado del lake y botón para refrescar catálogo
+    if (state.activeNav === 'survey-lake') {
+      const lakeFolders = getLakeFolders();
+      const surveyCount = lakeFolders.filter((f) => f.source === 'lake').length;
+      const totalTables = lakeFolders
+        .filter((f) => f.source === 'lake')
+        .reduce((acc, f) => acc + (f.children?.length || 0), 0);
+
+      studioCardEl.innerHTML = `
+        <h2 class="ws-create-title">Data Lake Conectado</h2>
+        <div class="ws-lake-card-meta">
+          <div class="ws-lake-path" title="${escapeHtml(lakeStatus?.lakeRoot || 'C:\\datos\\lake')}">
+            ${escapeHtml(lakeStatus?.lakeRoot || 'C:\\datos\\lake')}
+          </div>
+          <div class="ws-lake-stats-row">
+            <span><strong>${surveyCount}</strong> encuesta(s)</span>
+            <span><strong>${totalTables}</strong> tablas</span>
+          </div>
+        </div>
+        <button type="button" class="ws-btn-coral-full" data-refresh-lake>
+          ↻ Actualizar Lake
+        </button>
+      `;
+
+      studioCardEl.querySelector('[data-refresh-lake]')?.addEventListener('click', async (e) => {
+        if (!isLive) {
+          showToast('Conecta el backend FastAPI para sincronizar con C:\\datos\\lake.');
+          return;
+        }
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = 'Actualizando...';
+        try {
+          await workspaceApi.refreshLake();
+          const resp = await fetch('/api/workspace');
+          if (resp.ok) {
+            const freshPage = await resp.json();
+            const freshFolders = freshPage?.sections?.[0]?.props?.folders || [];
+            state.folders = freshFolders.map((f) => ({
+              ...f,
+              children: (f.children || []).map((c) => ({ ...c }))
+            }));
+          }
+          renderAll();
+          showToast('Catálogo del Survey Lake actualizado.');
+        } catch (err) {
+          showToast(`Error actualizando lake: ${err.message}`);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '↻ Actualizar Lake';
+        }
+      });
+      return;
+    }
+
+    // Si estamos en raíz de Workspace (sin carpeta abierta) o en carpeta no-workspace: crear Carpeta en Workspace
+    if (!openFolder || isLakeFolder(openFolder)) {
       const cfg = studio.rootCreate;
       studioCardEl.innerHTML = `
         <h2 class="ws-create-title">${cfg.cardTitle}</h2>
@@ -346,17 +496,25 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
 
     let items = [];
     if (state.activeNav === 'workspace') {
-      if (openFolder) {
+      if (openFolder && !isLakeFolder(openFolder)) {
         items = openFolder.children.map((c) => ({
           ...c,
           parentFolderId: openFolder.id,
           parentFolderName: openFolder.name
         }));
       } else {
-        items = state.folders;
+        items = getWorkspaceFolders();
       }
     } else if (state.activeNav === 'survey-lake') {
-      items = getAllFilesWithFolder().filter((f) => ['Query', 'Script', 'Table'].includes(f.type));
+      if (openFolder && isLakeFolder(openFolder)) {
+        items = openFolder.children.map((c) => ({
+          ...c,
+          parentFolderId: openFolder.id,
+          parentFolderName: openFolder.name
+        }));
+      } else {
+        items = getLakeFolders();
+      }
     } else if (state.activeNav === 'documents') {
       items = getAllFilesWithFolder().filter((f) => ['Excel', 'Word'].includes(f.type));
     } else if (state.activeNav === 'favorites') {
@@ -390,19 +548,22 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
                 <th>Tipo</th>
                 <th>Ubicación</th>
                 <th>Actualizado</th>
+                <th class="col-actions"></th>
               </tr>
             </thead>
             <tbody>
               ${
                 items.length === 0
-                  ? `<tr><td colspan="5" class="ws-empty">No hay elementos en esta vista.</td></tr>`
+                  ? `<tr><td colspan="6" class="ws-empty">No hay elementos en esta vista.</td></tr>`
                   : items
-                      .map(
-                        (item) => `
+                      .map((item) => {
+                        const itemKind = item.type === 'Folder' ? 'folder' : 'file';
+                        const removable = isRemovableItem(item);
+                        return `
                   <tr
                     class="ws-list-row ${item.id === state.selectedFileId ? 'is-selected' : ''}"
                     data-item-id="${item.id}"
-                    data-item-kind="${item.type === 'Folder' ? 'folder' : 'file'}"
+                    data-item-kind="${itemKind}"
                   >
                     <td class="col-fav">
                       <button type="button" class="ws-star-btn ${item.favorite ? 'is-fav' : ''}" data-fav-id="${item.id}" aria-label="Favorito">
@@ -411,18 +572,27 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
                     </td>
                     <td class="ws-list-name-cell">
                       <span class="ws-list-badge-ico type-${item.type.toLowerCase()}">${getMiniIcon(item.type)}</span>
-                      <span class="ws-list-title">${item.name}</span>
+                      <span class="ws-list-title">${escapeHtml(item.name)}</span>
                     </td>
                     <td><span class="ws-pill-type type-${item.type.toLowerCase()}">${item.type}</span></td>
                     <td class="ws-list-muted">${
                       item.type === 'Folder'
                         ? `${item.children?.length || 0} archivos`
-                        : item.parentFolderName || 'Workspace'
+                        : escapeHtml(item.parentFolderName || 'Workspace')
                     }</td>
-                    <td class="ws-list-muted">${item.relativeTime}</td>
+                    <td class="ws-list-muted">${escapeHtml(item.relativeTime)}</td>
+                    <td class="col-actions">
+                      ${
+                        removable
+                          ? `<button type="button" class="ws-row-delete-btn" data-delete-id="${item.id}" data-delete-kind="${itemKind}" title="Eliminar" aria-label="Eliminar ${escapeHtml(item.name)}">
+                               ${getTrashSvg()}
+                             </button>`
+                          : ''
+                      }
+                    </td>
                   </tr>
-                `
-                      )
+                `;
+                      })
                       .join('')
               }
             </tbody>
@@ -451,12 +621,21 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     `
       : '';
 
+    const emptyGridMessage =
+      !openFolder && state.activeNav === 'workspace'
+        ? 'Aún no tienes carpetas en tu Workspace. Crea tu primera carpeta en el panel izquierdo o explora tus datos en Survey Lake.'
+        : !openFolder && state.activeNav === 'survey-lake'
+          ? 'No se detectaron encuestas en el Survey Lake. Verifica C:\\datos\\lake y presiona "Actualizar Lake".'
+          : 'Esta carpeta aún no tiene archivos. Usa el panel izquierdo para agregar Queries, Scripts, Tablas, Excel o Word.';
+
     const cardsHtml =
       items.length === 0
-        ? `<div class="ws-empty-grid">Esta carpeta aún no tiene archivos. Usa el panel izquierdo para agregar Queries, Scripts, Tablas, Excel o Word.</div>`
+        ? `<div class="ws-empty-grid">${emptyGridMessage}</div>`
         : items
             .map((item) => {
               const isFolder = item.type === 'Folder';
+              const itemKind = isFolder ? 'folder' : 'file';
+              const removable = isRemovableItem(item);
               const subText = isFolder
                 ? `${item.children?.length || 0} elementos · ${item.relativeTime}`
                 : `${item.parentFolderName || 'Survey Lake'} · ${item.relativeTime}`;
@@ -465,9 +644,16 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
         <article
           class="ws-card ${item.id === state.selectedFileId ? 'is-selected' : ''} ${isFolder ? 'is-folder-card' : ''}"
           data-item-id="${item.id}"
-          data-item-kind="${isFolder ? 'folder' : 'file'}"
+          data-item-kind="${itemKind}"
         >
           <div class="ws-card-thumb ws-thumb-${item.type.toLowerCase()}">
+            ${
+              removable
+                ? `<button type="button" class="ws-card-delete" data-delete-id="${item.id}" data-delete-kind="${itemKind}" title="Eliminar" aria-label="Eliminar ${escapeHtml(item.name)}">
+                     ${getTrashSvg()}
+                   </button>`
+                : ''
+            }
             <button type="button" class="ws-card-star ${item.favorite ? 'is-fav' : ''}" data-fav-id="${item.id}" title="Favorito" aria-label="Favorito">
               ${item.favorite ? '★' : '☆'}
             </button>
@@ -505,6 +691,24 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     }
   }
 
+  async function ensureTargetWorkspaceFolder(folderId, fallbackName = 'Consultas_Survey_Lake') {
+    const existing = state.folders.find((f) => f.id === folderId);
+    if (existing && !isLakeFolder(existing)) {
+      return existing;
+    }
+    const wsFolders = getWorkspaceFolders();
+    if (wsFolders.length > 0) {
+      return wsFolders[0];
+    }
+    const created = await workspaceApi.createFolder({
+      name: fallbackName,
+      owner: activeEmail,
+      description: 'Carpeta de trabajo creada automáticamente para consultas y entregables del Survey Lake.'
+    });
+    state.folders.unshift(created);
+    return created;
+  }
+
   async function materializeDerivedFile(folderId, baseName, targetType, columns, rows, sourceLabel) {
     if (!isLive) {
       showToast('Conecta el backend FastAPI para generar archivos reales en disco.');
@@ -514,7 +718,8 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     const ext = targetType === 'Excel' ? '.xlsx' : targetType === 'Word' ? '.docx' : '.table';
     const fileName = `${stem}${ext}`;
     try {
-      const created = await workspaceApi.createFile(folderId, {
+      const targetFolder = await ensureTargetWorkspaceFolder(folderId);
+      const created = await workspaceApi.createFile(targetFolder.id, {
         name: fileName,
         type: targetType,
         owner: activeEmail,
@@ -522,13 +727,15 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
         rows,
         source_label: sourceLabel
       });
-      const folder = state.folders.find((f) => f.id === folderId);
-      if (folder) {
-        folder.children.unshift(created);
-      }
+      targetFolder.children.unshift(created);
+      state.activeNav = 'workspace';
+      state.openFolderId = targetFolder.id;
       state.selectedFileId = created.id;
+      root
+        .querySelectorAll('[data-nav-id]')
+        .forEach((b) => b.classList.toggle('is-active', b.dataset.navId === 'workspace'));
       renderAll();
-      showToast(`${targetType} generado en disco: ${created.name}`);
+      showToast(`${targetType} guardado en Workspace / ${targetFolder.name}: ${created.name}`);
     } catch (err) {
       showToast(`Error generando ${targetType}: ${err.message}`);
     }
@@ -699,14 +906,14 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     }
 
     const fileActionsHtml =
-      isLive && isWorkspaceFile
+      isRemovableItem(file)
         ? `<div class="ws-insp-file-footer">
              ${
-               file.downloadUrl
+               isLive && file.downloadUrl
                  ? `<a class="ws-btn-secondary-sm" href="${file.downloadUrl}" download>⬇ Descargar</a>`
                  : ''
              }
-             <button type="button" class="ws-btn-danger-sm" data-ws-delete-file>Eliminar</button>
+             <button type="button" class="ws-btn-danger-sm" data-ws-delete-file>${getTrashSvg()} Eliminar</button>
            </div>`
         : '';
 
@@ -801,41 +1008,39 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       });
     });
 
-    // Create SQL Query directly from a Lake Table
+    // Create SQL Query directly from a Lake Table (saved into user Workspace)
     inspectorEl.querySelector('[data-create-query-from-table]')?.addEventListener('click', async () => {
       if (!file.lakeRef) return;
       const view = file.lakeRef.viewName;
       const sql = `-- Consulta generada desde ${file.lakeRef.survey}.${file.lakeRef.table}\nSELECT year, mes, COUNT(*) AS registros\nFROM ${view}\nGROUP BY year, mes\nORDER BY year DESC, mes DESC\nLIMIT 24;\n`;
       try {
-        const created = await workspaceApi.createFile(file.parentFolderId, {
+        const targetFolder = await ensureTargetWorkspaceFolder(
+          file.parentFolderId,
+          `Consultas_${file.lakeRef.survey}`
+        );
+        const created = await workspaceApi.createFile(targetFolder.id, {
           name: `consulta_${file.lakeRef.table}.sql`,
           type: 'Query',
           owner: activeEmail,
           content: sql
         });
-        const folder = state.folders.find((f) => f.id === file.parentFolderId);
-        if (folder) folder.children.unshift(created);
+        targetFolder.children.unshift(created);
+        state.activeNav = 'workspace';
+        state.openFolderId = targetFolder.id;
         state.selectedFileId = created.id;
+        root
+          .querySelectorAll('[data-nav-id]')
+          .forEach((b) => b.classList.toggle('is-active', b.dataset.navId === 'workspace'));
         renderAll();
-        showToast(`Query SQL creada: ${created.name}`);
+        showToast(`Query SQL guardada en Workspace / ${targetFolder.name}: ${created.name}`);
       } catch (err) {
         showToast(`Error creando query: ${err.message}`);
       }
     });
 
     // Delete user-created file
-    inspectorEl.querySelector('[data-ws-delete-file]')?.addEventListener('click', async () => {
-      try {
-        await workspaceApi.deleteFile(file.id);
-        for (const f of state.folders) {
-          f.children = f.children.filter((c) => c.id !== file.id);
-        }
-        state.selectedFileId = null;
-        renderAll();
-        showToast(`Archivo eliminado: ${file.name}`);
-      } catch (err) {
-        showToast(`Error eliminando archivo: ${err.message}`);
-      }
+    inspectorEl.querySelector('[data-ws-delete-file]')?.addEventListener('click', () => {
+      handleRemoveItem(file.id, 'file');
     });
   }
 
@@ -891,6 +1096,13 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       return;
     }
 
+    const deleteBtn = e.target.closest('[data-delete-id]');
+    if (deleteBtn) {
+      e.stopPropagation();
+      handleRemoveItem(deleteBtn.dataset.deleteId, deleteBtn.dataset.deleteKind);
+      return;
+    }
+
     const favBtn = e.target.closest('[data-fav-id]');
     if (favBtn) {
       e.stopPropagation();
@@ -927,12 +1139,14 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     const kind = cardOrRow.dataset.itemKind;
 
     if (kind === 'folder') {
-      state.activeNav = 'workspace';
+      const targetFolder = state.folders.find((f) => f.id === id);
+      const nextNav = isLakeFolder(targetFolder) ? 'survey-lake' : 'workspace';
+      state.activeNav = nextNav;
       state.openFolderId = id;
       state.selectedFileId = null;
       root
         .querySelectorAll('[data-nav-id]')
-        .forEach((b) => b.classList.toggle('is-active', b.dataset.navId === 'workspace'));
+        .forEach((b) => b.classList.toggle('is-active', b.dataset.navId === nextNav));
       renderAll();
     } else {
       state.selectedFileId = id;
@@ -1115,6 +1329,10 @@ function buildDefaultPreview(type, name) {
     sourceQuery: 'Generado desde Survey Lake',
     excerpt: 'Documento Word creado dentro de la carpeta, listo para vincular con tus tablas y queries.'
   };
+}
+
+function getTrashSvg() {
+  return `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`;
 }
 
 function escapeHtml(str = '') {

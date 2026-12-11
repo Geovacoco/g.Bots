@@ -96,6 +96,14 @@ def create_app(
         allow_headers=["*"],
     )
 
+    @app.middleware("http")
+    async def disable_static_dev_cache(request, call_next):
+        response = await call_next(request)
+        path = request.url.path.lower()
+        if path == "/" or path.endswith((".js", ".css", ".html")):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        return response
+
     # ── Health & Workspace ───────────────────────────────────────
 
     @app.get("/api/health")
@@ -120,6 +128,15 @@ def create_app(
             owner=req.owner,
             description=req.description,
         )
+
+    @app.delete("/api/workspace/folders/{folder_id}")
+    def delete_folder(folder_id: str):
+        try:
+            return store.delete_folder(folder_id)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/workspace/folders/{folder_id}/files", status_code=201)
     def create_file(folder_id: str, req: CreateFileRequest):

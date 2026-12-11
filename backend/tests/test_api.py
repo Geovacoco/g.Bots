@@ -223,3 +223,17 @@ def test_create_folder_and_all_five_file_types(client):
     del_resp = tc.delete(f"/api/workspace/files/{s_file['id']}")
     assert del_resp.status_code == 200
     assert not Path(s_file["diskPath"]).exists()
+
+    # 8. Delete custom folder (and remaining files inside it)
+    folder_dir = Path(q_file["diskPath"]).parent
+    assert folder_dir.exists()
+    del_folder = tc.delete(f"/api/workspace/folders/{folder_id}")
+    assert del_folder.status_code == 200
+    assert del_folder.json()["deleted"] is True
+    assert del_folder.json()["removed_files"] >= 1
+    assert not folder_dir.exists()
+
+    # 9. Default lake & catalog folders cannot be deleted
+    assert tc.delete("/api/workspace/folders/folder-survey-GEIH").status_code == 403
+    assert tc.delete("/api/workspace/folders/folder-lake-catalog").status_code == 403
+    assert tc.delete("/api/workspace/folders/folder-does-not-exist").status_code == 404

@@ -181,6 +181,37 @@ body[data-layer='workspace'] {
   color: var(--color-navy);
 }
 
+.ws-lake-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 0.85rem;
+}
+
+.ws-lake-path {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--color-primary);
+  background: #EFF8FF;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  padding: 0.35rem 0.55rem;
+  border-radius: 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-lake-stats-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.76rem;
+  color: #475569;
+}
+
+.ws-lake-stats-row strong {
+  color: var(--color-navy);
+}
+
 .ws-create-form {
   display: flex;
   flex-direction: column;
@@ -652,6 +683,82 @@ body[data-layer='workspace'] {
 
 .ws-card-star.is-fav {
   color: #F59E0B;
+}
+
+.ws-card-delete {
+  position: absolute;
+  top: 0.55rem;
+  left: 0.55rem;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.84);
+  color: #64748B;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.ws-card:hover .ws-card-delete,
+.ws-card-delete:focus-visible {
+  opacity: 1;
+}
+
+.ws-card-delete:hover {
+  background: #FEE2E2;
+  color: #B91C1C;
+}
+
+.ws-crumb-delete-btn {
+  margin-left: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid #FECACA;
+  background: #FEF2F2;
+  color: #B91C1C;
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.ws-crumb-delete-btn:hover {
+  border-color: #EF4444;
+  background: #FEE2E2;
+}
+
+.ws-list-table th.col-actions,
+.ws-list-table td.col-actions {
+  width: 44px;
+  text-align: right;
+}
+
+.ws-row-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #94A3B8;
+  cursor: pointer;
+  transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.ws-row-delete-btn:hover {
+  color: #B91C1C;
+  background: #FEF2F2;
+  border-color: #FECACA;
 }
 
 .ws-card-kind-tag {

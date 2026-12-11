@@ -27,6 +27,12 @@ export const workspaceApi = {
     });
   },
 
+  deleteFolder(folderId) {
+    return requestJson(`/api/workspace/folders/${encodeURIComponent(folderId)}`, {
+      method: 'DELETE'
+    });
+  },
+
   createFile(folderId, payload) {
     return requestJson(`/api/workspace/folders/${encodeURIComponent(folderId)}/files`, {
       method: 'POST',

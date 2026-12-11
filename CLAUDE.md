@@ -6,7 +6,7 @@ Aplicación web de dos capas (Capa 1: Landing, Capa 2: Workspace jerárquico por
 
 ## Para retomar
 
-- **Repo:** `C:\dev\frontend` (rama actual: `feat/fastapi-lake-backend`; `main` mantiene el frontend estático previo).
+- **Repo:** `C:\dev\frontend` (rama actual: `backend`; `main` mantiene el frontend estático previo).
 - **Dependencias locales fuera del repo:**
   - Data lake Parquet + catálogo: `C:\datos\lake` (`GEIH` 2021–2026 + `catalog\manifest.json`).
   - Librería del motor semántico: `C:\dev\survey-lake` (instalada en editable dentro de `backend\.venv`).
@@ -54,6 +54,6 @@ backend\.venv\Scripts\python.exe -m pytest backend\tests\test_api.py -v
 
 ## Siguientes pasos sugeridos
 
-1. Probar el flujo completo en el navegador (`GEIH`, `Catálogo`, creación y ejecución de `.sql`/`.py`, exportación/descarga de `.xlsx`/`.docx`) y, una vez validado, hacer merge de `feat/fastapi-lake-backend` a `main`.
+1. Probar el flujo completo en el navegador (`GEIH`, `Catálogo`, creación, eliminación y ejecución de `.sql`/`.py`, exportación/descarga de `.xlsx`/`.docx`) y, una vez validado, hacer merge de `backend` a `main`.
 2. Agregar interfaz visual en el Workspace para el constructor semántico de `tabulate` e `indicators` (`/api/query/tabulate` y `/api/query/indicators` ya existen en el backend).
 3. Agregar filtros rápidos de `year`/`mes` en la vista previa de tablas del lake y renombrado/eliminación de carpetas.
