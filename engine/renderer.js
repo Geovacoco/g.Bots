@@ -34,11 +34,31 @@ export async function bootRenderingEngine({ routes, mountSelector }) {
     const dataUrl = isWorkspaceRoute ? routes.workspace : routes.landing;
     const sessionUser = getStoredSession();
 
-    const pageResponse = await fetch(dataUrl);
-    if (!pageResponse.ok) {
+    let pageData = null;
+    let backendConnected = false;
+
+    try {
+      const pageResponse = await fetch(dataUrl);
+      if (pageResponse.ok) {
+        pageData = await pageResponse.json();
+        backendConnected = isWorkspaceRoute && dataUrl.startsWith('/api/');
+      }
+    } catch {
+      pageData = null;
+    }
+
+    if (!pageData && isWorkspaceRoute && routes.workspaceFallback) {
+      const fallbackResp = await fetch(routes.workspaceFallback);
+      if (!fallbackResp.ok) {
+        throw new Error(`No se pudo cargar la estructura de datos (${routes.workspaceFallback}).`);
+      }
+      pageData = await fallbackResp.json();
+      backendConnected = false;
+    }
+
+    if (!pageData) {
       throw new Error(`No se pudo cargar la estructura de datos (${dataUrl}).`);
     }
-    const pageData = await pageResponse.json();
 
     const validation = validatePageData(pageData);
     if (!validation.valid) {
@@ -85,7 +105,7 @@ export async function bootRenderingEngine({ routes, mountSelector }) {
         console.warn(`[GeoBots Engine] Tipo no registrado: ${section.type}`);
         return;
       }
-      const node = renderer(section, { actions, themeTokens, totalTabs, sessionUser });
+      const node = renderer(section, { actions, themeTokens, totalTabs, sessionUser, backendConnected });
       rootEl.appendChild(node);
     });
 

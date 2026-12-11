@@ -17,7 +17,8 @@
       bootRenderingEngine({
         routes: {
           landing: './data/landing.data.json',
-          workspace: './data/workspace.data.json'
+          workspace: '/api/workspace',
+          workspaceFallback: './data/workspace.data.json'
         },
         mountSelector: '#app'
       }).catch((err) => {

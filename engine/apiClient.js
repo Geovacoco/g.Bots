@@ -1,0 +1,79 @@
+/**
+ * Cliente HTTP ligero para el backend FastAPI de GeoBots Survey Lake.
+ */
+async function requestJson(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options
+  });
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { detail: text };
+  }
+  if (!res.ok) {
+    throw new Error(data?.detail || `Error HTTP ${res.status}`);
+  }
+  return data;
+}
+
+export const workspaceApi = {
+  createFolder({ name, owner, description }) {
+    return requestJson('/api/workspace/folders', {
+      method: 'POST',
+      body: JSON.stringify({ name, owner, description })
+    });
+  },
+
+  createFile(folderId, payload) {
+    return requestJson(`/api/workspace/folders/${encodeURIComponent(folderId)}/files`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  updateFile(fileId, content) {
+    return requestJson(`/api/workspace/files/${encodeURIComponent(fileId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ content })
+    });
+  },
+
+  runFile(fileId, content) {
+    return requestJson(`/api/workspace/files/${encodeURIComponent(fileId)}/run`, {
+      method: 'POST',
+      body: JSON.stringify(content !== undefined ? { content } : {})
+    });
+  },
+
+  deleteFile(fileId) {
+    return requestJson(`/api/workspace/files/${encodeURIComponent(fileId)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  toggleFavorite(itemId) {
+    return requestJson(`/api/workspace/items/${encodeURIComponent(itemId)}/favorite`, {
+      method: 'PATCH'
+    });
+  },
+
+  previewLakeTable(survey, table, limit = 15) {
+    return requestJson(
+      `/api/lake/surveys/${encodeURIComponent(survey)}/tables/${encodeURIComponent(table)}/preview?limit=${limit}`
+    );
+  },
+
+  executeSql(sql, limit = 200) {
+    return requestJson('/api/query/sql', {
+      method: 'POST',
+      body: JSON.stringify({ sql, limit })
+    });
+  },
+
+  refreshLake() {
+    return requestJson('/api/lake/refresh', { method: 'POST' });
+  }
+};

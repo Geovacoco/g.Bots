@@ -19,6 +19,10 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+.pytest_cache/
+
+# Datos y archivos generados en el Workspace
+workspace_files/
 
 # Node (si se agrega en etapas futuras)
 node_modules/

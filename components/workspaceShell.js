@@ -1,15 +1,18 @@
 import { renderBrandLogoMarkup } from './brandLogo.js';
+import { workspaceApi } from '../engine/apiClient.js';
 
 /**
  * Componente Workspace Shell v3 (Capa 2)
  * - Navegación izquierda: Workspace, Survey Lake, Documentos y Favoritos.
  * - Entry point en Workspace: Carpetas (Folders). Al abrir una carpeta se
  *   muestra su contenido: Queries, Scripts, Tablas, Excel y Word.
- * - Panel de creación contextual (crea Carpetas en la raíz, o archivos dentro de la carpeta abierta).
+ * - Conectado al backend FastAPI (/api/workspace, /api/lake, /api/query) con fallback local.
  */
-export function renderWorkspaceShell(section, { actions, sessionUser }) {
-  const { user, leftNav, studio, searchPlaceholder, tutorialCard, folders: initialFolders } = section.props;
+export function renderWorkspaceShell(section, { actions, sessionUser, backendConnected = false }) {
+  const { user, leftNav, studio, searchPlaceholder, tutorialCard, folders: initialFolders, lakeStatus } =
+    section.props;
 
+  const isLive = Boolean(backendConnected);
   const activeEmail = sessionUser?.email || user.email;
   const activeInitials = (activeEmail?.[0] || user.initials || 'G').toUpperCase();
 
@@ -19,12 +22,17 @@ export function renderWorkspaceShell(section, { actions, sessionUser }) {
     createType: studio.folderCreateTabs[0].id,
     viewMode: 'grid',       // 'grid' | 'list'
     searchQuery: '',
-    showTutorial: true,
+    showTutorial: !isLive,
     folders: initialFolders.map((f) => ({
       ...f,
       children: (f.children || []).map((c) => ({ ...c }))
     })),
-    selectedFileId: null
+    selectedFileId: null,
+    // Runtime execution & live preview caches keyed by fileId
+    runResults: new Map(),
+    livePreviews: new Map(),
+    loadingPreviewIds: new Set(),
+    busyAction: false
   };
 
   const root = document.createElement('div');
@@ -39,7 +47,9 @@ export function renderWorkspaceShell(section, { actions, sessionUser }) {
           <a href="#/" class="ws-rail-brand" data-ws-go-landing title="Volver al Frontend">
             ${renderBrandLogoMarkup({ size: 'sm' })}
           </a>
-          <span class="ws-preview-pill">${user.badge || 'Survey Lake'}</span>
+          <span class="ws-preview-pill ${isLive && lakeStatus?.connected ? 'is-live' : ''}" title="${
+            isLive && lakeStatus?.lakeRoot ? `Conectado a ${lakeStatus.lakeRoot}` : 'Modo local'
+          }">${isLive && lakeStatus?.connected ? 'Lake Live' : user.badge || 'Survey Lake'}</span>
         </div>
 
         <!-- Navegación principal izquierda -->
@@ -213,27 +223,41 @@ export function renderWorkspaceShell(section, { actions, sessionUser }) {
         </form>
       `;
 
-      studioCardEl.querySelector('[data-create-folder-form]').addEventListener('submit', (e) => {
+      studioCardEl.querySelector('[data-create-folder-form]').addEventListener('submit', async (e) => {
         e.preventDefault();
         const input = studioCardEl.querySelector('input[name="folderName"]');
         const name = String(input.value || '').trim() || cfg.defaultName;
-        const newFolder = {
-          id: `folder-${Date.now()}`,
-          name,
-          type: 'Folder',
-          owner: activeEmail,
-          roleLabel: 'Owner',
-          relativeTime: 'just now',
-          favorite: false,
-          description: `Carpeta de proyecto "${name}" en GeoBots Survey Lake.`,
-          children: []
-        };
-        state.folders.unshift(newFolder);
-        state.activeNav = 'workspace';
-        state.openFolderId = newFolder.id;
-        input.value = '';
-        renderAll();
-        showToast(`Carpeta creada y abierta: ${name}`);
+        const submitBtn = studioCardEl.querySelector('button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
+
+        try {
+          let newFolder;
+          if (isLive) {
+            newFolder = await workspaceApi.createFolder({ name, owner: activeEmail });
+          } else {
+            newFolder = {
+              id: `folder-${Date.now()}`,
+              name,
+              type: 'Folder',
+              owner: activeEmail,
+              roleLabel: 'Owner',
+              relativeTime: 'just now',
+              favorite: false,
+              description: `Carpeta de proyecto "${name}" en GeoBots Survey Lake.`,
+              children: []
+            };
+          }
+          state.folders.unshift(newFolder);
+          state.activeNav = 'workspace';
+          state.openFolderId = newFolder.id;
+          input.value = '';
+          renderAll();
+          showToast(`Carpeta creada y abierta: ${newFolder.name}`);
+        } catch (err) {
+          showToast(`Error creando carpeta: ${err.message}`);
+        } finally {
+          if (submitBtn) submitBtn.disabled = false;
+        }
       });
       return;
     }
@@ -276,25 +300,43 @@ export function renderWorkspaceShell(section, { actions, sessionUser }) {
       renderStudioCard();
     });
 
-    studioCardEl.querySelector('[data-create-file-form]').addEventListener('submit', (e) => {
+    studioCardEl.querySelector('[data-create-file-form]').addEventListener('submit', async (e) => {
       e.preventDefault();
       const input = studioCardEl.querySelector('input[name="fileName"]');
       const name = String(input.value || '').trim() || activeTab.defaultName;
-      const newFile = {
-        id: `file-${Date.now()}`,
-        name,
-        type: activeTab.id,
-        owner: activeEmail,
-        roleLabel: 'Owner',
-        relativeTime: 'just now',
-        favorite: false,
-        preview: buildDefaultPreview(activeTab.id, name)
-      };
-      openFolder.children.unshift(newFile);
-      state.selectedFileId = newFile.id;
-      input.value = '';
-      renderAll();
-      showToast(`Agregado a ${openFolder.name}: ${name}`);
+      const submitBtn = studioCardEl.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+
+      try {
+        let newFile;
+        if (isLive) {
+          newFile = await workspaceApi.createFile(openFolder.id, {
+            name,
+            type: activeTab.id,
+            owner: activeEmail
+          });
+        } else {
+          newFile = {
+            id: `file-${Date.now()}`,
+            name,
+            type: activeTab.id,
+            owner: activeEmail,
+            roleLabel: 'Owner',
+            relativeTime: 'just now',
+            favorite: false,
+            preview: buildDefaultPreview(activeTab.id, name)
+          };
+        }
+        openFolder.children.unshift(newFile);
+        state.selectedFileId = newFile.id;
+        input.value = '';
+        renderAll();
+        showToast(`Archivo creado en ${openFolder.name}: ${newFile.name}`);
+      } catch (err) {
+        showToast(`Error creando archivo: ${err.message}`);
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
     });
   }
 
@@ -447,6 +489,79 @@ export function renderWorkspaceShell(section, { actions, sessionUser }) {
     stageEl.innerHTML = `<div class="ws-card-grid">${guideHtml}${cardsHtml}</div>`;
   }
 
+  async function loadLakePreviewIfNeeded(file) {
+    if (!isLive || !file?.lakeRef) return;
+    if (state.livePreviews.has(file.id) || state.loadingPreviewIds.has(file.id)) return;
+    state.loadingPreviewIds.add(file.id);
+    renderInspector();
+    try {
+      const data = await workspaceApi.previewLakeTable(file.lakeRef.survey, file.lakeRef.table, 15);
+      state.livePreviews.set(file.id, data);
+    } catch (err) {
+      state.livePreviews.set(file.id, { error: err.message });
+    } finally {
+      state.loadingPreviewIds.delete(file.id);
+      if (state.selectedFileId === file.id) renderInspector();
+    }
+  }
+
+  async function materializeDerivedFile(folderId, baseName, targetType, columns, rows, sourceLabel) {
+    if (!isLive) {
+      showToast('Conecta el backend FastAPI para generar archivos reales en disco.');
+      return;
+    }
+    const stem = baseName.replace(/\.[^.]+$/, '');
+    const ext = targetType === 'Excel' ? '.xlsx' : targetType === 'Word' ? '.docx' : '.table';
+    const fileName = `${stem}${ext}`;
+    try {
+      const created = await workspaceApi.createFile(folderId, {
+        name: fileName,
+        type: targetType,
+        owner: activeEmail,
+        columns,
+        rows,
+        source_label: sourceLabel
+      });
+      const folder = state.folders.find((f) => f.id === folderId);
+      if (folder) {
+        folder.children.unshift(created);
+      }
+      state.selectedFileId = created.id;
+      renderAll();
+      showToast(`${targetType} generado en disco: ${created.name}`);
+    } catch (err) {
+      showToast(`Error generando ${targetType}: ${err.message}`);
+    }
+  }
+
+  function renderTableHtml(columns = [], rows = [], maxCols = 8) {
+    const shownCols = columns.slice(0, maxCols);
+    const hiddenCols = Math.max(0, columns.length - shownCols.length);
+    return `
+      <div class="ws-mini-table-wrap">
+        <table class="ws-mini-table">
+          <thead>
+            <tr>
+              ${shownCols.map((c) => `<th>${escapeHtml(String(c))}</th>`).join('')}
+              ${hiddenCols > 0 ? `<th>+${hiddenCols} cols</th>` : ''}
+            </tr>
+          </thead>
+          <tbody>
+            ${rows
+              .slice(0, 20)
+              .map(
+                (r) =>
+                  `<tr>${shownCols
+                    .map((_, idx) => `<td>${escapeHtml(String(r[idx] ?? ''))}</td>`)
+                    .join('')}${hiddenCols > 0 ? `<td class="ws-list-muted">…</td>` : ''}</tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
   function renderInspector() {
     const file = getAllFilesWithFolder().find((f) => f.id === state.selectedFileId);
     if (!file) {
@@ -460,54 +575,157 @@ export function renderWorkspaceShell(section, { actions, sessionUser }) {
     inspectorEl.setAttribute('aria-hidden', 'false');
 
     const p = file.preview;
+    const isWorkspaceFile = file.source === 'workspace';
+    const runResult = state.runResults.get(file.id);
+    const livePreview = state.livePreviews.get(file.id);
+    const isLoadingPreview = state.loadingPreviewIds.has(file.id);
     let bodyHtml = '';
 
     if (p?.kind === 'query') {
+      const isSql = file.type === 'Query';
+      const canEdit = isLive && isWorkspaceFile;
+      let runOutputHtml = '';
+
+      if (runResult?.error) {
+        runOutputHtml = `<div class="ws-run-error">${escapeHtml(runResult.error)}</div>`;
+      } else if (runResult?.kind === 'query' && runResult.result) {
+        const res = runResult.result;
+        runOutputHtml = `
+          <div class="ws-run-result">
+            <div class="ws-insp-meta-row">
+              <span class="ws-pill-type type-query">Resultado</span>
+              <span class="ws-insp-subtle">${res.row_count} filas · ${res.elapsed_ms} ms</span>
+            </div>
+            ${renderTableHtml(res.columns, res.rows, 6)}
+            <div class="ws-export-row">
+              <button type="button" class="ws-btn-mini" data-export-kind="Table">Guardar Tabla</button>
+              <button type="button" class="ws-btn-mini" data-export-kind="Excel">Exportar Excel</button>
+              <button type="button" class="ws-btn-mini" data-export-kind="Word">Exportar Word</button>
+            </div>
+          </div>
+        `;
+      } else if (runResult?.kind === 'script' && runResult.result) {
+        const res = runResult.result;
+        const outText = [res.stdout, res.stderr].filter(Boolean).join('\n') || '(Sin salida)';
+        runOutputHtml = `
+          <div class="ws-run-result">
+            <div class="ws-insp-meta-row">
+              <span class="ws-pill-type ${res.returncode === 0 ? 'type-query' : 'type-document'}">
+                Exit ${res.returncode}
+              </span>
+              <span class="ws-insp-subtle">${res.elapsed_ms} ms</span>
+            </div>
+            <pre class="ws-code-block ws-code-output"><code>${escapeHtml(outText)}</code></pre>
+          </div>
+        `;
+      }
+
       bodyHtml = `
         <div class="ws-insp-meta-row">
           <span class="ws-pill-type type-${file.type.toLowerCase()}">${p.language || file.type}</span>
-          <span class="ws-insp-subtle">${p.rowsReturned || ''}</span>
+          <span class="ws-insp-subtle">${escapeHtml(p.rowsReturned || '')}</span>
         </div>
-        <pre class="ws-code-block"><code>${escapeHtml(p.code)}</code></pre>
+        ${
+          canEdit
+            ? `<textarea class="ws-code-editor" data-ws-code-editor rows="9" spellcheck="false">${escapeHtml(p.code || '')}</textarea>`
+            : `<pre class="ws-code-block"><code>${escapeHtml(p.code || '')}</code></pre>`
+        }
+        ${
+          isLive
+            ? `<div class="ws-insp-actions">
+                 <button type="button" class="ws-btn-primary-sm" data-ws-run-file>
+                   ▶ ${isSql ? 'Ejecutar SQL' : 'Ejecutar Script'}
+                 </button>
+                 ${
+                   canEdit
+                     ? `<button type="button" class="ws-btn-secondary-sm" data-ws-save-file>Guardar</button>`
+                     : ''
+                 }
+               </div>`
+            : ''
+        }
+        ${runOutputHtml}
       `;
     } else if (p?.kind === 'table') {
+      const showLive = livePreview && !livePreview.error;
+      const activeCols = showLive ? livePreview.columns : p.columns || [];
+      const activeRows = showLive ? livePreview.rows : p.rows || [];
+
       bodyHtml = `
-        <div class="ws-mini-table-wrap">
-          <table class="ws-mini-table">
-            <thead>
-              <tr>${p.columns.map((c) => `<th>${c}</th>`).join('')}</tr>
-            </thead>
-            <tbody>
-              ${p.rows.map((r) => `<tr>${r.map((cell) => `<td>${cell}</td>`).join('')}</tr>`).join('')}
-            </tbody>
-          </table>
-        </div>
+        ${
+          file.lakeRef
+            ? `<div class="ws-stat-chips">
+                 <span class="ws-stat-chip">Vista: ${escapeHtml(file.lakeRef.viewName)}</span>
+                 <span class="ws-stat-chip">${file.lakeRef.partitions} particiones</span>
+                 <span class="ws-stat-chip">${Number(file.lakeRef.totalRows || 0).toLocaleString()} filas</span>
+               </div>`
+            : ''
+        }
+        ${
+          isLoadingPreview
+            ? `<div class="ws-insp-subtle">Cargando muestra real desde DuckDB...</div>`
+            : showLive
+              ? `<div class="ws-insp-meta-row">
+                   <span class="ws-pill-type type-query">Muestra en vivo</span>
+                   <span class="ws-insp-subtle">${escapeHtml(livePreview.partition)} · ${livePreview.elapsed_ms} ms</span>
+                 </div>`
+              : livePreview?.error
+                ? `<div class="ws-run-error">${escapeHtml(livePreview.error)}</div>`
+                : ''
+        }
+        ${renderTableHtml(activeCols, activeRows, 6)}
+        ${
+          isLive && activeCols.length > 0
+            ? `<div class="ws-export-row">
+                 ${
+                   file.lakeRef
+                     ? `<button type="button" class="ws-btn-mini" data-create-query-from-table>+ Crear Query SQL</button>`
+                     : ''
+                 }
+                 <button type="button" class="ws-btn-mini" data-export-kind="Excel">Exportar Excel</button>
+                 <button type="button" class="ws-btn-mini" data-export-kind="Word">Exportar Word</button>
+               </div>`
+            : ''
+        }
       `;
     } else {
       bodyHtml = `
         <div class="ws-doc-card">
-          <div class="ws-doc-lineage">${p?.sourceQuery || file.parentFolderName}</div>
-          <h4>${p?.docTitle || file.name}</h4>
-          <p>${p?.excerpt || 'Documento del Survey Lake listo para exportar.'}</p>
+          <div class="ws-doc-lineage">${escapeHtml(p?.sourceQuery || file.parentFolderName)}</div>
+          <h4>${escapeHtml(p?.docTitle || file.name)}</h4>
+          <p>${escapeHtml(p?.excerpt || 'Documento del Survey Lake listo para exportar.')}</p>
         </div>
       `;
     }
+
+    const fileActionsHtml =
+      isLive && isWorkspaceFile
+        ? `<div class="ws-insp-file-footer">
+             ${
+               file.downloadUrl
+                 ? `<a class="ws-btn-secondary-sm" href="${file.downloadUrl}" download>⬇ Descargar</a>`
+                 : ''
+             }
+             <button type="button" class="ws-btn-danger-sm" data-ws-delete-file>Eliminar</button>
+           </div>`
+        : '';
 
     inspectorEl.innerHTML = `
       <div class="ws-insp-header">
         <div class="ws-insp-title-wrap">
           <span class="ws-list-badge-ico type-${file.type.toLowerCase()}">${getMiniIcon(file.type)}</span>
-          <h3 class="ws-insp-title">${file.name}</h3>
+          <h3 class="ws-insp-title" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</h3>
         </div>
         <button type="button" class="ws-insp-close" data-ws-close-insp aria-label="Cerrar inspector">&times;</button>
       </div>
       <div class="ws-insp-body">
         ${bodyHtml}
+        ${fileActionsHtml}
         <div class="ws-insp-details">
-          <div><span>Carpeta</span><strong>${file.parentFolderName}</strong></div>
-          <div><span>Tipo</span><strong>${file.type}</strong></div>
-          <div><span>Owner</span><strong>${file.owner}</strong></div>
-          <div><span>Actualizado</span><strong>${file.relativeTime}</strong></div>
+          <div><span>Carpeta</span><strong>${escapeHtml(file.parentFolderName)}</strong></div>
+          <div><span>Tipo</span><strong>${escapeHtml(file.type)}</strong></div>
+          <div><span>Owner</span><strong>${escapeHtml(file.owner)}</strong></div>
+          <div><span>Actualizado</span><strong>${escapeHtml(file.relativeTime)}</strong></div>
         </div>
       </div>
     `;
@@ -517,6 +735,118 @@ export function renderWorkspaceShell(section, { actions, sessionUser }) {
       renderStage();
       renderInspector();
     });
+
+    // Save edited code
+    inspectorEl.querySelector('[data-ws-save-file]')?.addEventListener('click', async () => {
+      const editor = inspectorEl.querySelector('[data-ws-code-editor]');
+      if (!editor) return;
+      try {
+        const updated = await workspaceApi.updateFile(file.id, editor.value);
+        syncUpdatedFile(updated);
+        showToast(`Guardado: ${file.name}`);
+      } catch (err) {
+        showToast(`Error al guardar: ${err.message}`);
+      }
+    });
+
+    // Run Query or Script
+    inspectorEl.querySelector('[data-ws-run-file]')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const editor = inspectorEl.querySelector('[data-ws-code-editor]');
+      const code = editor ? editor.value : file.preview?.code || '';
+      btn.disabled = true;
+      btn.textContent = 'Ejecutando...';
+      try {
+        let data;
+        if (isWorkspaceFile) {
+          data = await workspaceApi.runFile(file.id, code);
+          if (file.preview) {
+            file.preview.code = code;
+            file.preview.rowsReturned = data.summary || file.preview.rowsReturned;
+          }
+        } else {
+          const res = await workspaceApi.executeSql(code);
+          data = { kind: 'query', summary: `${res.row_count} filas · ${res.elapsed_ms} ms`, result: res };
+        }
+        state.runResults.set(file.id, data);
+        renderInspector();
+        showToast(`Ejecución completada (${data.summary || 'OK'})`);
+      } catch (err) {
+        state.runResults.set(file.id, { error: err.message });
+        renderInspector();
+      }
+    });
+
+    // Export Table / Excel / Word from Query result or Table preview
+    inspectorEl.querySelectorAll('[data-export-kind]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const kind = btn.dataset.exportKind;
+        btn.disabled = true;
+        const cols =
+          runResult?.result?.columns ||
+          (livePreview && !livePreview.error ? livePreview.columns : p?.columns) ||
+          [];
+        const rows =
+          runResult?.result?.rows ||
+          (livePreview && !livePreview.error ? livePreview.rows : p?.rows) ||
+          [];
+        await materializeDerivedFile(
+          file.parentFolderId,
+          file.name,
+          kind,
+          cols,
+          rows,
+          `${file.name} (${file.parentFolderName})`
+        );
+      });
+    });
+
+    // Create SQL Query directly from a Lake Table
+    inspectorEl.querySelector('[data-create-query-from-table]')?.addEventListener('click', async () => {
+      if (!file.lakeRef) return;
+      const view = file.lakeRef.viewName;
+      const sql = `-- Consulta generada desde ${file.lakeRef.survey}.${file.lakeRef.table}\nSELECT year, mes, COUNT(*) AS registros\nFROM ${view}\nGROUP BY year, mes\nORDER BY year DESC, mes DESC\nLIMIT 24;\n`;
+      try {
+        const created = await workspaceApi.createFile(file.parentFolderId, {
+          name: `consulta_${file.lakeRef.table}.sql`,
+          type: 'Query',
+          owner: activeEmail,
+          content: sql
+        });
+        const folder = state.folders.find((f) => f.id === file.parentFolderId);
+        if (folder) folder.children.unshift(created);
+        state.selectedFileId = created.id;
+        renderAll();
+        showToast(`Query SQL creada: ${created.name}`);
+      } catch (err) {
+        showToast(`Error creando query: ${err.message}`);
+      }
+    });
+
+    // Delete user-created file
+    inspectorEl.querySelector('[data-ws-delete-file]')?.addEventListener('click', async () => {
+      try {
+        await workspaceApi.deleteFile(file.id);
+        for (const f of state.folders) {
+          f.children = f.children.filter((c) => c.id !== file.id);
+        }
+        state.selectedFileId = null;
+        renderAll();
+        showToast(`Archivo eliminado: ${file.name}`);
+      } catch (err) {
+        showToast(`Error eliminando archivo: ${err.message}`);
+      }
+    });
+  }
+
+  function syncUpdatedFile(updated) {
+    for (const f of state.folders) {
+      const idx = f.children.findIndex((c) => c.id === updated.id);
+      if (idx >= 0) {
+        f.children[idx] = updated;
+        return;
+      }
+    }
   }
 
   function renderAll() {
@@ -577,13 +907,16 @@ export function renderWorkspaceShell(section, { actions, sessionUser }) {
           }
         }
       }
+      if (isLive) {
+        workspaceApi.toggleFavorite(id).catch((err) => showToast(`Error guardando favorito: ${err.message}`));
+      }
       updateNavCounts();
       renderStage();
       return;
     }
 
     if (e.target.closest('[data-tutorial-card]')) {
-      showToast('Haz clic en "Survey-Lake" o cualquier carpeta para entrar y ver sus archivos.');
+      showToast('Haz clic en "GEIH", "Catálogo" o cualquier carpeta para entrar y ver sus archivos.');
       return;
     }
 
@@ -605,6 +938,10 @@ export function renderWorkspaceShell(section, { actions, sessionUser }) {
       state.selectedFileId = id;
       renderStage();
       renderInspector();
+      const selected = getAllFilesWithFolder().find((f) => f.id === id);
+      if (selected?.lakeRef) {
+        loadLakePreviewIfNeeded(selected);
+      }
     }
   });
 
