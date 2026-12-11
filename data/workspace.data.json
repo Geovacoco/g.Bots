@@ -1,10 +1,10 @@
 {
   "meta": {
-    "id": "geobots-workspace-v1",
+    "id": "geobots-workspace-v2",
     "title": "GeoBots Workspace — Survey Lake",
-    "description": "Capa 2 (Workspace autenticado) para organizar queries, tablas y generación de documentos del Survey Lake.",
+    "description": "Capa 2 (Workspace estilo Studio + Grid visual) para crear y organizar queries, tablas y documentos del Survey Lake.",
     "layer": "workspace",
-    "version": "1.0.0"
+    "version": "2.0.0"
   },
   "themeRef": "./data/theme.tokens.json",
   "sections": [
@@ -15,99 +15,93 @@
         "user": {
           "email": "geovacoco@gmail.com",
           "workspaceLabel": "GeoBots",
+          "badge": "Survey Lake",
           "initials": "G"
         },
-        "topbar": {
-          "searchPlaceholder": "Buscar datos, queries, tablas, documentos...",
-          "shortcutHint": "CTRL + P",
-          "badgeLabel": "Survey Lake",
-          "signOutLabel": "Salir"
+        "studio": {
+          "tabs": [
+            {
+              "id": "Query",
+              "label": "Query",
+              "cardTitle": "Nueva Query",
+              "placeholder": "Nombre de la query (ej. ingresos_geih.sql)",
+              "modes": [
+                { "id": "sql", "label": "SQL Directo", "visual": "sql" },
+                { "id": "ai", "label": "Asistente IA", "visual": "ai" }
+              ],
+              "ctaLabel": "Crear Query",
+              "defaultName": "nueva_query.sql"
+            },
+            {
+              "id": "Table",
+              "label": "Tabla",
+              "cardTitle": "Nueva Tabla",
+              "placeholder": "Nombre de la tabla (ej. geih_2026)",
+              "modes": [
+                { "id": "lake", "label": "Survey Lake", "visual": "table" },
+                { "id": "view", "label": "Vista Cruzada", "visual": "grid" }
+              ],
+              "ctaLabel": "Crear Tabla",
+              "defaultName": "tabla_encuesta.table"
+            },
+            {
+              "id": "Document",
+              "label": "Documento",
+              "cardTitle": "Nuevo Documento",
+              "placeholder": "Nombre del reporte (ej. Informe_Q1.doc)",
+              "modes": [
+                { "id": "report", "label": "Informe PDF", "visual": "doc" },
+                { "id": "sheet", "label": "Ficha Técnica", "visual": "summary" }
+              ],
+              "ctaLabel": "Generar Documento",
+              "defaultName": "Informe_Survey_Lake.doc"
+            }
+          ],
+          "privacyNote": "Solo tú puedes ver tus proyectos por defecto.",
+          "secondaryCard": {
+            "description": "Configura tu catálogo del Survey Lake para conectar encuestas, tablas y plantillas de documentos.",
+            "ctaLabel": "Configurar Survey Lake"
+          }
         },
-        "sidebar": {
-          "title": "Workspace",
-          "items": [
-            { "id": "home", "label": "Home", "icon": "home" },
-            { "id": "shared", "label": "Shared with me", "icon": "users" },
-            { "id": "workspace", "label": "Workspace", "icon": "folder" },
-            { "id": "favorites", "label": "Favorites", "icon": "star" },
-            { "id": "trash", "label": "Trash", "icon": "trash" }
-          ]
-        },
-        "breadcrumbs": ["Workspace", "Users"],
-        "createOptions": [
-          { "type": "Query", "label": "Nueva Query SQL / IA", "defaultName": "nueva_query.sql" },
-          { "type": "Table", "label": "Nueva Tabla Survey Lake", "defaultName": "tabla_encuesta.table" },
-          { "type": "Document", "label": "Generar Documento", "defaultName": "Reporte_Survey_Lake.doc" },
-          { "type": "Folder", "label": "Nueva Carpeta", "defaultName": "Nuevo_Proyecto" }
+        "topTabs": [
+          { "id": "recent", "label": "Recientes" },
+          { "id": "workspace", "label": "Tu Workspace" },
+          { "id": "tables", "label": "Survey Lake" },
+          { "id": "documents", "label": "Documentos" },
+          { "id": "favorites", "label": "Favoritos" }
         ],
+        "searchPlaceholder": "Buscar proyectos, queries, tablas...",
+        "tutorialCard": {
+          "title": "Aprende sobre GeoBots Survey Lake",
+          "linkLabel": "Guía rápida"
+        },
         "items": [
           {
             "id": "item-1",
             "name": "Survey-Lake",
             "type": "Folder",
             "owner": "geovacoco@gmail.com",
-            "createdAt": "Apr 10, 2026, 10:08 PM",
-            "updatedAt": "Apr 10, 2026, 10:08 PM",
+            "roleLabel": "Owner",
+            "relativeTime": "just now",
+            "createdAt": "Apr 10, 2026",
+            "updatedAt": "just now",
             "favorite": true,
             "section": "workspace",
             "preview": {
               "kind": "folder",
               "summary": "Repositorio principal del Survey Lake con tablas Delta, queries guardadas y plantillas de documentos.",
-              "stats": ["14 tablas", "9 queries guardadas", "4 documentos generados"]
+              "stats": ["14 tablas", "9 queries", "4 documentos"]
             }
           },
           {
             "id": "item-2",
-            "name": "Gran Encuesta Integrada de Hogares",
-            "type": "Folder",
-            "owner": "geovacoco@gmail.com",
-            "createdAt": "Aug 26, 2025, 06:23 PM",
-            "updatedAt": "Aug 26, 2025, 06:23 PM",
-            "favorite": true,
-            "section": "workspace",
-            "preview": {
-              "kind": "folder",
-              "summary": "Microdatos estructurados de la GEIH listos para cruce por región, ingresos y ocupación.",
-              "stats": ["12 particiones", "148,420 registros", "Actualizado Q1 2026"]
-            }
-          },
-          {
-            "id": "item-3",
-            "name": "Dashboard",
-            "type": "Folder",
-            "owner": "geovacoco@gmail.com",
-            "createdAt": "Feb 27, 2026, 08:30 PM",
-            "updatedAt": "Feb 27, 2026, 08:30 PM",
-            "favorite": false,
-            "section": "workspace",
-            "preview": {
-              "kind": "folder",
-              "summary": "Vistas y tableros consolidados conectados a las tablas del Survey Lake.",
-              "stats": ["3 tableros activos"]
-            }
-          },
-          {
-            "id": "item-4",
-            "name": "Drafts",
-            "type": "Folder",
-            "owner": "geovacoco@gmail.com",
-            "createdAt": "Aug 04, 2026, 01:16 PM",
-            "updatedAt": "Aug 04, 2026, 01:16 PM",
-            "favorite": false,
-            "section": "workspace",
-            "preview": {
-              "kind": "folder",
-              "summary": "Borradores de queries y reportes en construcción.",
-              "stats": ["5 borradores"]
-            }
-          },
-          {
-            "id": "item-5",
-            "name": "ai_query.sql",
+            "name": "Survey-Query",
             "type": "Query",
             "owner": "geovacoco@gmail.com",
-            "createdAt": "Aug 04, 2026, 01:16 PM",
-            "updatedAt": "Aug 04, 2026, 01:22 PM",
+            "roleLabel": "Owner",
+            "relativeTime": "hace 4 minutos",
+            "createdAt": "Aug 04, 2026",
+            "updatedAt": "hace 4 minutos",
             "favorite": true,
             "section": "workspace",
             "preview": {
@@ -118,17 +112,19 @@
             }
           },
           {
-            "id": "item-6",
-            "name": "geih_ingresos_2026.table",
+            "id": "item-3",
+            "name": "geih_ingresos_2026",
             "type": "Table",
             "owner": "geovacoco@gmail.com",
-            "createdAt": "Mar 18, 2026, 09:00 PM",
-            "updatedAt": "Aug 04, 2026, 01:11 PM",
+            "roleLabel": "Owner",
+            "relativeTime": "ayer",
+            "createdAt": "Mar 18, 2026",
+            "updatedAt": "ayer",
             "favorite": true,
             "section": "workspace",
             "preview": {
               "kind": "table",
-              "columns": ["region", "hogares", "ingreso_prom", "tasa_ocupacion"],
+              "columns": ["region", "hogares", "ingreso_prom", "ocupacion"],
               "rows": [
                 ["Bogotá D.C.", "38,410", "$3,420,000", "64.2%"],
                 ["Antioquia", "29,180", "$2,890,500", "61.8%"],
@@ -138,28 +134,49 @@
             }
           },
           {
-            "id": "item-7",
-            "name": "Informe_GEIH_Q1_2026.doc",
+            "id": "item-4",
+            "name": "Informe_GEIH_Q1_2026",
             "type": "Document",
             "owner": "geovacoco@gmail.com",
-            "createdAt": "Apr 11, 2026, 10:13 AM",
-            "updatedAt": "Apr 11, 2026, 10:13 AM",
+            "roleLabel": "Owner",
+            "relativeTime": "hace 2 días",
+            "createdAt": "Apr 11, 2026",
+            "updatedAt": "hace 2 días",
             "favorite": false,
             "section": "workspace",
             "preview": {
               "kind": "document",
               "docTitle": "Informe Ejecutivo — Encuesta de Hogares Q1 2026",
-              "sourceQuery": "ai_query.sql → geih_ingresos_2026.table",
+              "sourceQuery": "Survey-Query → geih_ingresos_2026",
               "excerpt": "Documento generado automáticamente desde el Survey Lake. Consolida los indicadores de ingreso promedio y tasa de ocupación por región con trazabilidad directa a la consulta fuente."
             }
           },
           {
-            "id": "item-8",
+            "id": "item-5",
+            "name": "Gran Encuesta Hogares",
+            "type": "Folder",
+            "owner": "geovacoco@gmail.com",
+            "roleLabel": "Owner",
+            "relativeTime": "8 jun",
+            "createdAt": "Aug 26, 2025",
+            "updatedAt": "8 jun",
+            "favorite": true,
+            "section": "workspace",
+            "preview": {
+              "kind": "folder",
+              "summary": "Microdatos estructurados de la GEIH listos para cruce por región, ingresos y ocupación.",
+              "stats": ["12 particiones", "148,420 registros", "Q1 2026"]
+            }
+          },
+          {
+            "id": "item-6",
             "name": "Delta Pandas",
             "type": "Notebook",
             "owner": "geovacoco@gmail.com",
-            "createdAt": "Mar 10, 2026, 05:50 PM",
-            "updatedAt": "Aug 04, 2026, 01:11 PM",
+            "roleLabel": "Owner",
+            "relativeTime": "10 mar",
+            "createdAt": "Mar 10, 2026",
+            "updatedAt": "10 mar",
             "favorite": false,
             "section": "workspace",
             "preview": {
@@ -170,51 +187,38 @@
             }
           },
           {
-            "id": "item-9",
-            "name": "2026-03-19.json",
-            "type": "File",
+            "id": "item-7",
+            "name": "Dashboard Indicadores",
+            "type": "Folder",
             "owner": "geovacoco@gmail.com",
-            "createdAt": "Mar 18, 2026, 09:00 PM",
-            "updatedAt": "-",
+            "roleLabel": "Owner",
+            "relativeTime": "27 feb",
+            "createdAt": "Feb 27, 2026",
+            "updatedAt": "27 feb",
             "favorite": false,
             "section": "workspace",
             "preview": {
-              "kind": "query",
-              "language": "JSON",
-              "code": "{\n  \"dataset\": \"survey-lake\",\n  \"snapshot\": \"2026-03-19\",\n  \"tables\": 14,\n  \"status\": \"verified\"\n}",
-              "rowsReturned": "Archivo de metadatos"
+              "kind": "folder",
+              "summary": "Tableros y vistas ejecutivas conectadas al Survey Lake.",
+              "stats": ["3 tableros activos"]
             }
           },
           {
-            "id": "item-10",
-            "name": "cruce_sectores_compartido.sql",
-            "type": "Query",
-            "owner": "analitica@geobots.io",
-            "createdAt": "Apr 02, 2026, 03:40 PM",
-            "updatedAt": "Apr 09, 2026, 11:05 AM",
-            "favorite": false,
-            "section": "shared",
-            "preview": {
-              "kind": "query",
-              "language": "SQL",
-              "code": "SELECT sector, SUM(encuestados) AS total\nFROM survey_lake.sectores_2026\nGROUP BY sector;",
-              "rowsReturned": "Compartido contigo (Solo lectura)"
-            }
-          },
-          {
-            "id": "item-11",
-            "name": "borrador_antiguo_2025.doc",
+            "id": "item-8",
+            "name": "Ficha_Tecnica_2026",
             "type": "Document",
             "owner": "geovacoco@gmail.com",
-            "createdAt": "Sep 08, 2025, 07:49 PM",
-            "updatedAt": "-",
+            "roleLabel": "Owner",
+            "relativeTime": "18 mar",
+            "createdAt": "Mar 18, 2026",
+            "updatedAt": "18 mar",
             "favorite": false,
-            "section": "trash",
+            "section": "workspace",
             "preview": {
               "kind": "document",
-              "docTitle": "Borrador archivado 2025",
-              "sourceQuery": "Archivo en papelera",
-              "excerpt": "Este documento está en la papelera y puede restaurarse al Workspace principal."
+              "docTitle": "Ficha Técnica Metodológica — Survey Lake",
+              "sourceQuery": "geih_ingresos_2026",
+              "excerpt": "Especificación del universo muestral, factores de expansión y diccionario de variables del Survey Lake."
             }
           }
         ]
