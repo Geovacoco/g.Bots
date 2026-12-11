@@ -465,29 +465,30 @@ body[data-layer='workspace'] {
 
 .ws-search-input {
   width: 100%;
-  height: 34px;
+  height: 36px;
   padding: 0 0.75rem 0 2.1rem;
-  border-radius: 9px;
-  border: 1px solid #E2E8F0;
-  background: #F8FAFC;
+  border-radius: var(--radius-pill);
+  border: 2px solid rgba(11, 31, 59, 0.22);
+  background: #FFFFFF;
   color: var(--color-navy);
   font-family: var(--font-ui);
   font-size: 0.8rem;
   outline: none;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .ws-search-input:focus {
-  border-color: var(--color-primary);
-  background: #FFFFFF;
+  border-color: var(--color-navy);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.28);
 }
 
 .ws-view-switch {
   display: inline-flex;
-  background: #F3F4F6;
-  border: 1px solid #E2E8F0;
-  border-radius: 9px;
+  background: var(--color-surface-muted);
+  border: 2px solid var(--color-navy);
+  border-radius: 10px;
   padding: 2px;
+  box-shadow: 0 3px 0 var(--color-navy);
 }
 
 .ws-view-btn {
@@ -534,34 +535,39 @@ body[data-layer='workspace'] {
 }
 
 /* =========================
-   AESTHETIC VISUAL CARD GRID
+   AESTHETIC 2.5D VISUAL CARD GRID
    ========================= */
 .ws-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 1.15rem;
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: 1.35rem;
 }
 
 .ws-card {
-  background: #FFFFFF;
-  border: 1px solid #E5E7EB;
-  border-radius: 14px;
+  background: var(--color-bezel);
+  border: 2px solid var(--color-navy);
+  border-radius: 16px;
   overflow: hidden;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+  box-shadow: 4px 5px 0 var(--color-navy);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, border-color 0.16s ease;
 }
 
 .ws-card:hover {
-  transform: translateY(-3px);
-  border-color: #CBD5E1;
-  box-shadow: 0 12px 26px rgba(11, 31, 59, 0.08);
+  transform: translate(-1px, -3px);
+  box-shadow: 5px 8px 0 var(--color-navy);
+}
+
+.ws-card:active {
+  transform: translate(2px, 3px);
+  box-shadow: 1px 2px 0 var(--color-navy);
 }
 
 .ws-card.is-selected {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px rgba(30, 58, 138, 0.16), 0 12px 26px rgba(11, 31, 59, 0.08);
+  box-shadow: 4px 5px 0 var(--color-primary), 0 0 0 3px rgba(56, 189, 248, 0.35);
 }
 
 .ws-card-thumb {
@@ -571,7 +577,7 @@ body[data-layer='workspace'] {
   align-items: center;
   justify-content: center;
   background: var(--color-surface-muted);
-  border-bottom: 1px solid #E2E8F0;
+  border-bottom: 2px solid var(--color-navy);
 }
 
 .ws-thumb-tutorial {
@@ -709,9 +715,11 @@ body[data-layer='workspace'] {
    LIST / TABLE VIEW (TOGGLE)
    ========================= */
 .ws-list-wrap {
-  border: 1px solid #E5E7EB;
-  border-radius: 12px;
+  border: 2px solid var(--color-navy);
+  border-radius: 14px;
   overflow: hidden;
+  background: #FFFFFF;
+  box-shadow: 4px 5px 0 var(--color-navy);
 }
 
 .ws-list-table {
