@@ -23,17 +23,18 @@ def client(tmp_path: Path):
         template_path=WORKSPACE_TEMPLATE_PATH,
     )
     app = create_app(lake_service=lake, workspace_store=store)
-    return TestClient(app), storage_root
+    return TestClient(app), storage_root, lake
 
 
 def test_health_and_static_frontend(client):
-    tc, _ = client
+    tc, _, lake = client
     resp = tc.get("/api/health")
     assert resp.status_code == 200
     data = resp.json()
     assert data["status"] == "ok"
     assert data["lake_available"] is True
     assert "GEIH" in data["surveys"]
+    assert lake._engine is None
 
     html = tc.get("/")
     assert html.status_code == 200
@@ -41,30 +42,57 @@ def test_health_and_static_frontend(client):
 
 
 def test_workspace_returns_default_surveys_and_catalog(client):
-    tc, _ = client
+    tc, _, lake = client
     resp = tc.get("/api/workspace")
     assert resp.status_code == 200
     page = resp.json()
     assert page["meta"]["layer"] == "workspace"
     assert page["themeRef"] == "./data/theme.tokens.json"
-    folders = page["sections"][0]["props"]["folders"]
+    props = page["sections"][0]["props"]
+    folders = props["folders"]
     folder_ids = [f["id"] for f in folders]
     assert "folder-survey-GEIH" in folder_ids
     assert "folder-lake-catalog" in folder_ids
+    assert "navCounts" in props
 
+    # Initial payload is lazy: top-level folders have empty children until opened
     geih_folder = next(f for f in folders if f["id"] == "folder-survey-GEIH")
-    table_names = [c["name"] for c in geih_folder["children"]]
+    assert geih_folder["loaded"] is False
+    assert geih_folder["children"] == []
+    assert geih_folder["childrenCount"] > 0
+
+    # On-demand folder items for GEIH (pure metadata)
+    geih_items_resp = tc.get("/api/workspace/folders/folder-survey-GEIH/items")
+    assert geih_items_resp.status_code == 200
+    table_names = [c["name"] for c in geih_items_resp.json()["items"]]
     assert "caracteristicas_generales.table" in table_names
     assert "ocupados.table" in table_names
 
-    cat_folder = next(f for f in folders if f["id"] == "folder-lake-catalog")
-    cat_names = [c["name"] for c in cat_folder["children"]]
+    # On-demand table schema metadata from manifest.json (pure metadata)
+    tbl_meta = tc.get("/api/metadata/surveys/GEIH/tables/ocupados")
+    assert tbl_meta.status_code == 200
+    assert tbl_meta.json()["columns_count"] > 10
+    assert tbl_meta.json()["columns"] == ["Columna", "Tipo (Parquet)"]
+
+    # On-demand folder items for Catálogo (pure metadata)
+    cat_items_resp = tc.get("/api/workspace/folders/folder-lake-catalog/items")
+    assert cat_items_resp.status_code == 200
+    cat_names = [c["name"] for c in cat_items_resp.json()["items"]]
     assert "catalogo_manifest.table" in cat_names
     assert "indicadores_verificados.table" in cat_names
 
+    # On-demand views (documents & favorites)
+    assert tc.get("/api/workspace/views/documents").status_code == 200
+    fav_view = tc.get("/api/workspace/views/favorites")
+    assert fav_view.status_code == 200
+    assert any(it["id"] == "folder-lake-catalog" for it in fav_view.json()["items"])
+
+    # Browsing the entire catalog, schemas, and views NEVER initializes DuckDB!
+    assert lake._engine is None
+
 
 def test_lake_discovery_and_query_engine(client):
-    tc, _ = client
+    tc, _, _ = client
 
     # Preview table
     prev = tc.get("/api/lake/surveys/GEIH/tables/ocupados/preview?limit=5")
@@ -118,7 +146,7 @@ def test_lake_discovery_and_query_engine(client):
 
 
 def test_create_folder_and_all_five_file_types(client):
-    tc, storage_root = client
+    tc, storage_root, _ = client
 
     # 1. Create custom folder
     f_resp = tc.post("/api/workspace/folders", json={"name": "Analisis GEIH 2025"})
@@ -163,7 +191,18 @@ def test_create_folder_and_all_five_file_types(client):
     assert run_s.json()["result"]["returncode"] == 0
     assert "Hola GeoBots Lake" in run_s.json()["result"]["stdout"]
 
-    # 4. Create Table (.table) from query result
+    # 4. Lazy folder items & on-demand file preview
+    folder_items = tc.get(f"/api/workspace/folders/{folder_id}/items")
+    assert folder_items.status_code == 200
+    listed_q = next(it for it in folder_items.json()["items"] if it["id"] == q_file["id"])
+    assert listed_q["previewLoaded"] is False
+    assert listed_q["preview"] is None
+
+    prev_q = tc.get(f"/api/workspace/files/{q_file['id']}/preview")
+    assert prev_q.status_code == 200
+    assert prev_q.json()["preview"]["kind"] == "query"
+
+    # 4b. Create Table (.table) from query result
     t_resp = tc.post(
         f"/api/workspace/folders/{folder_id}/files",
         json={

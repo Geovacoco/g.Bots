@@ -9,8 +9,16 @@ import { workspaceApi } from '../engine/apiClient.js';
  * - Conectado al backend FastAPI (/api/workspace, /api/lake, /api/query) con fallback local.
  */
 export function renderWorkspaceShell(section, { actions, sessionUser, backendConnected = false }) {
-  const { user, leftNav, studio, searchPlaceholder, tutorialCard, folders: initialFolders, lakeStatus } =
-    section.props;
+  const {
+    user,
+    leftNav,
+    studio,
+    searchPlaceholder,
+    tutorialCard,
+    folders: initialFolders,
+    lakeStatus,
+    navCounts: initialNavCounts
+  } = section.props;
 
   const isLive = Boolean(backendConnected);
   const activeEmail = sessionUser?.email || user.email;
@@ -25,11 +33,18 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     showTutorial: !isLive,
     folders: initialFolders.map((f) => ({
       ...f,
+      loaded: isLive ? Boolean(f.loaded) : true,
+      childrenCount: f.childrenCount ?? (f.children || []).length,
       children: (f.children || []).map((c) => ({ ...c }))
     })),
     selectedFileId: null,
-    // Runtime execution & live preview caches keyed by fileId
+    // Lazy on-demand caches
+    navCounts: initialNavCounts ? { ...initialNavCounts } : null,
+    viewItems: { documents: null, favorites: null },
+    loadingFolderId: null,
+    loadingView: null,
     runResults: new Map(),
+    tableSchemas: new Map(),
     livePreviews: new Map(),
     loadingPreviewIds: new Set(),
     busyAction: false
@@ -168,27 +183,99 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     return state.folders.filter((f) => isLakeFolder(f));
   }
 
+  function getFolderCount(folder) {
+    if (!folder) return 0;
+    return folder.loaded ? folder.children.length : (folder.childrenCount ?? folder.children.length);
+  }
+
   function getAllFilesWithFolder() {
-    return state.folders.flatMap((folder) =>
+    const fromFolders = state.folders.flatMap((folder) =>
       folder.children.map((file) => ({
         ...file,
-        parentFolderId: folder.id,
-        parentFolderName: folder.name
+        parentFolderId: file.parentFolderId || folder.id,
+        parentFolderName: file.parentFolderName || folder.name
       }))
     );
+    const seen = new Set(fromFolders.map((f) => f.id));
+    for (const key of ['documents', 'favorites']) {
+      const list = state.viewItems[key];
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        if (item.type !== 'Folder' && !seen.has(item.id)) {
+          seen.add(item.id);
+          fromFolders.push(item);
+        }
+      }
+    }
+    return fromFolders;
+  }
+
+  async function ensureFolderLoaded(folder) {
+    if (!isLive || !folder || folder.loaded) return;
+    if (state.loadingFolderId === folder.id) return;
+    state.loadingFolderId = folder.id;
+    renderStage();
+    try {
+      const data = await workspaceApi.getFolderItems(folder.id);
+      folder.children = (data.items || []).map((c) => ({ ...c }));
+      folder.childrenCount = folder.children.length;
+      folder.loaded = true;
+    } catch (err) {
+      showToast(`Error cargando ${folder.name}: ${err.message}`);
+    } finally {
+      if (state.loadingFolderId === folder.id) {
+        state.loadingFolderId = null;
+      }
+      renderAll();
+    }
+  }
+
+  async function ensureViewLoaded(viewName, force = false) {
+    if (!isLive || (viewName !== 'documents' && viewName !== 'favorites')) return;
+    if (!force && state.viewItems[viewName] !== null) return;
+    state.loadingView = viewName;
+    renderStage();
+    try {
+      const data = await workspaceApi.getViewItems(viewName);
+      state.viewItems[viewName] = (data.items || []).map((it) => ({ ...it }));
+      if (state.navCounts) {
+        state.navCounts[viewName] = state.viewItems[viewName].length;
+      }
+    } catch (err) {
+      showToast(`Error cargando ${viewName}: ${err.message}`);
+      state.viewItems[viewName] = [];
+    } finally {
+      if (state.loadingView === viewName) {
+        state.loadingView = null;
+      }
+      renderAll();
+    }
+  }
+
+  function invalidateLazyViews() {
+    state.viewItems.documents = null;
+    state.viewItems.favorites = null;
   }
 
   function updateNavCounts() {
     const wsFolders = getWorkspaceFolders();
     const lakeFolders = getLakeFolders();
     const allFiles = getAllFilesWithFolder();
+    const docCount =
+      state.viewItems.documents !== null
+        ? state.viewItems.documents.length
+        : state.navCounts?.documents ?? allFiles.filter((f) => ['Excel', 'Word'].includes(f.type)).length;
+    const favCount =
+      state.viewItems.favorites !== null
+        ? state.viewItems.favorites.length
+        : state.navCounts?.favorites ??
+          state.folders.filter((f) => f.favorite).length + allFiles.filter((f) => f.favorite).length;
+
     const counts = {
-      workspace: wsFolders.length,
       'survey-lake': lakeFolders.length,
-      documents: allFiles.filter((f) => ['Excel', 'Word'].includes(f.type)).length,
-      favorites:
-        state.folders.filter((f) => f.favorite).length +
-        allFiles.filter((f) => f.favorite).length
+      workspace: wsFolders.length,
+      documents: docCount,
+      favorites: favCount
     };
     Object.entries(counts).forEach(([id, count]) => {
       const el = root.querySelector(`[data-nav-count="${id}"]`);
@@ -288,6 +375,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
         }
         await animateItemRemoval(folder.id);
         state.folders = state.folders.filter((f) => f.id !== folder.id);
+        invalidateLazyViews();
         if (state.openFolderId === folder.id) {
           state.openFolderId = null;
           state.selectedFileId = null;
@@ -315,8 +403,16 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       }
       await animateItemRemoval(file.id);
       for (const f of state.folders) {
+        const before = f.children.length;
         f.children = f.children.filter((c) => c.id !== file.id);
+        if (f.children.length !== before) {
+          f.childrenCount = f.children.length;
+        }
       }
+      if (state.navCounts && ['Excel', 'Word'].includes(file.type)) {
+        state.navCounts.documents = Math.max(0, (state.navCounts.documents || 0) - 1);
+      }
+      invalidateLazyViews();
       if (state.selectedFileId === file.id) {
         state.selectedFileId = null;
       }
@@ -345,7 +441,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
         </button>
         <span class="ws-crumb-sep">/</span>
         <span class="ws-crumb-active">${escapeHtml(openFolder.name)}</span>
-        <span class="ws-crumb-count">${openFolder.children.length} ${itemUnit}</span>
+        <span class="ws-crumb-count">${getFolderCount(openFolder)} ${itemUnit}</span>
         ${
           canDeleteFolder
             ? `<button type="button" class="ws-crumb-delete-btn" data-delete-open-folder title="Eliminar esta carpeta">
@@ -384,9 +480,11 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     if (state.activeNav === 'survey-lake') {
       const lakeFolders = getLakeFolders();
       const surveyCount = lakeFolders.filter((f) => f.source === 'lake').length;
-      const totalTables = lakeFolders
-        .filter((f) => f.source === 'lake')
-        .reduce((acc, f) => acc + (f.children?.length || 0), 0);
+      const totalTables =
+        lakeStatus?.totalTables ??
+        lakeFolders
+          .filter((f) => f.source === 'lake')
+          .reduce((acc, f) => acc + getFolderCount(f), 0);
 
       studioCardEl.innerHTML = `
         <h2 class="ws-create-title">Data Lake Conectado</h2>
@@ -525,6 +623,11 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
           };
         }
         openFolder.children.unshift(newFile);
+        openFolder.childrenCount = openFolder.children.length;
+        if (state.navCounts && ['Excel', 'Word'].includes(newFile.type)) {
+          state.navCounts.documents = (state.navCounts.documents || 0) + 1;
+        }
+        invalidateLazyViews();
         state.selectedFileId = newFile.id;
         input.value = '';
         renderAll();
@@ -563,12 +666,16 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
         items = getLakeFolders();
       }
     } else if (state.activeNav === 'documents') {
-      items = getAllFilesWithFolder().filter((f) => ['Excel', 'Word'].includes(f.type));
+      items = isLive
+        ? state.viewItems.documents || []
+        : getAllFilesWithFolder().filter((f) => ['Excel', 'Word'].includes(f.type));
     } else if (state.activeNav === 'favorites') {
-      items = [
-        ...state.folders.filter((f) => f.favorite),
-        ...getAllFilesWithFolder().filter((f) => f.favorite)
-      ];
+      items = isLive
+        ? state.viewItems.favorites || []
+        : [
+            ...state.folders.filter((f) => f.favorite),
+            ...getAllFilesWithFolder().filter((f) => f.favorite)
+          ];
     }
 
     if (!q) return items;
@@ -581,8 +688,31 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
   }
 
   function renderStage() {
-    const items = getVisibleItems();
     const openFolder = getOpenFolder();
+    const isLoadingCurrent =
+      (openFolder && state.loadingFolderId === openFolder.id) ||
+      (state.loadingView && state.loadingView === state.activeNav);
+
+    if (isLoadingCurrent) {
+      stageEl.innerHTML = `
+        <div class="ws-card-grid" aria-busy="true" aria-label="Cargando contenido">
+          ${Array.from({ length: 4 })
+            .map(
+              () => `
+            <div class="ws-skeleton-card">
+              <div class="ws-skeleton-thumb"></div>
+              <div class="ws-skeleton-line"></div>
+              <div class="ws-skeleton-line is-short"></div>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      `;
+      return;
+    }
+
+    const items = getVisibleItems();
 
     if (state.viewMode === 'list') {
       stageEl.innerHTML = `
@@ -624,7 +754,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
                     <td><span class="ws-pill-type type-${item.type.toLowerCase()}">${item.type}</span></td>
                     <td class="ws-list-muted">${
                       item.type === 'Folder'
-                        ? `${item.children?.length || 0} archivos`
+                        ? `${getFolderCount(item)} ${isLakeFolder(item) ? 'tablas' : 'archivos'}`
                         : escapeHtml(item.parentFolderName || 'Workspace')
                     }</td>
                     <td class="ws-list-muted">${escapeHtml(item.relativeTime)}</td>
@@ -684,7 +814,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
               const itemKind = isFolder ? 'folder' : 'file';
               const removable = isRemovableItem(item);
               const subText = isFolder
-                ? `${item.children?.length || 0} elementos · ${item.relativeTime}`
+                ? `${getFolderCount(item)} ${isLakeFolder(item) ? 'tablas' : 'elementos'} · ${item.relativeTime}`
                 : `${item.parentFolderName || 'Survey Lake'} · ${item.relativeTime}`;
 
               return `
@@ -722,9 +852,25 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     stageEl.innerHTML = `<div class="ws-card-grid">${guideHtml}${cardsHtml}</div>`;
   }
 
-  async function loadLakePreviewIfNeeded(file) {
+  async function loadTableSchemaIfNeeded(file) {
     if (!isLive || !file?.lakeRef) return;
-    if (state.livePreviews.has(file.id) || state.loadingPreviewIds.has(file.id)) return;
+    if (state.tableSchemas.has(file.id) || state.loadingPreviewIds.has(file.id)) return;
+    state.loadingPreviewIds.add(file.id);
+    renderInspector();
+    try {
+      const data = await workspaceApi.getTableMetadata(file.lakeRef.survey, file.lakeRef.table);
+      state.tableSchemas.set(file.id, data);
+    } catch (err) {
+      state.tableSchemas.set(file.id, { error: err.message });
+    } finally {
+      state.loadingPreviewIds.delete(file.id);
+      if (state.selectedFileId === file.id) renderInspector();
+    }
+  }
+
+  async function loadLakePreviewOnDemand(file) {
+    if (!isLive || !file?.lakeRef) return;
+    if (state.loadingPreviewIds.has(file.id)) return;
     state.loadingPreviewIds.add(file.id);
     renderInspector();
     try {
@@ -732,6 +878,30 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       state.livePreviews.set(file.id, data);
     } catch (err) {
       state.livePreviews.set(file.id, { error: err.message });
+    } finally {
+      state.loadingPreviewIds.delete(file.id);
+      if (state.selectedFileId === file.id) renderInspector();
+    }
+  }
+
+  async function loadWorkspaceFilePreviewIfNeeded(file) {
+    if (!isLive || !file || file.source !== 'workspace') return;
+    if (file.previewLoaded && file.preview) return;
+    if (state.loadingPreviewIds.has(file.id)) return;
+    state.loadingPreviewIds.add(file.id);
+    renderInspector();
+    try {
+      const data = await workspaceApi.getFilePreview(file.id);
+      file.preview = data.preview;
+      file.previewLoaded = true;
+    } catch (err) {
+      file.preview = {
+        kind: 'document',
+        docTitle: file.name,
+        sourceQuery: 'Error',
+        excerpt: `No se pudo cargar la vista previa: ${err.message}`
+      };
+      file.previewLoaded = true;
     } finally {
       state.loadingPreviewIds.delete(file.id);
       if (state.selectedFileId === file.id) renderInspector();
@@ -831,11 +1001,18 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     const p = file.preview;
     const isWorkspaceFile = file.source === 'workspace';
     const runResult = state.runResults.get(file.id);
+    const tableSchema = state.tableSchemas.get(file.id);
     const livePreview = state.livePreviews.get(file.id);
     const isLoadingPreview = state.loadingPreviewIds.has(file.id);
     let bodyHtml = '';
 
-    if (p?.kind === 'query') {
+    if (isLoadingPreview && !p) {
+      bodyHtml = `
+        <div class="ws-skeleton-line"></div>
+        <div class="ws-skeleton-line"></div>
+        <div class="ws-skeleton-line is-short"></div>
+      `;
+    } else if (p?.kind === 'query') {
       const isSql = file.type === 'Query';
       const canEdit = isLive && isWorkspaceFile;
       let runOutputHtml = '';
@@ -902,14 +1079,24 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       `;
     } else if (p?.kind === 'table') {
       const showLive = livePreview && !livePreview.error;
-      const activeCols = showLive ? livePreview.columns : p.columns || [];
-      const activeRows = showLive ? livePreview.rows : p.rows || [];
+      const showSchema = !showLive && tableSchema && !tableSchema.error;
+      const activeCols = showLive
+        ? livePreview.columns
+        : showSchema
+          ? tableSchema.columns
+          : p.columns || [];
+      const activeRows = showLive
+        ? livePreview.rows
+        : showSchema
+          ? tableSchema.rows
+          : p.rows || [];
 
       bodyHtml = `
         ${
           file.lakeRef
             ? `<div class="ws-stat-chips">
                  <span class="ws-stat-chip">Vista: ${escapeHtml(file.lakeRef.viewName)}</span>
+                 <span class="ws-stat-chip">${file.lakeRef.columnsCount ?? tableSchema?.columns_count ?? '—'} cols</span>
                  <span class="ws-stat-chip">${file.lakeRef.partitions} particiones</span>
                  <span class="ws-stat-chip">${Number(file.lakeRef.totalRows || 0).toLocaleString()} filas</span>
                </div>`
@@ -917,20 +1104,30 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
         }
         ${
           isLoadingPreview
-            ? `<div class="ws-insp-subtle">Cargando muestra real desde DuckDB...</div>`
+            ? `<div class="ws-insp-subtle">Cargando ${livePreview === undefined && tableSchema ? 'muestra en DuckDB...' : 'metadata del catálogo...'}</div>`
             : showLive
               ? `<div class="ws-insp-meta-row">
-                   <span class="ws-pill-type type-query">Muestra en vivo</span>
+                   <span class="ws-pill-type type-query">Muestra DuckDB</span>
                    <span class="ws-insp-subtle">${escapeHtml(livePreview.partition)} · ${livePreview.elapsed_ms} ms</span>
                  </div>`
-              : livePreview?.error
-                ? `<div class="ws-run-error">${escapeHtml(livePreview.error)}</div>`
-                : ''
+              : showSchema
+                ? `<div class="ws-insp-meta-row">
+                     <span class="ws-pill-type type-table">Esquema (Catálogo)</span>
+                     <span class="ws-insp-subtle">${tableSchema.columns_count} columnas · sin cómputo</span>
+                   </div>`
+                : livePreview?.error
+                  ? `<div class="ws-run-error">${escapeHtml(livePreview.error)}</div>`
+                  : ''
         }
         ${renderTableHtml(activeCols, activeRows, 6)}
         ${
           isLive && activeCols.length > 0
             ? `<div class="ws-export-row">
+                 ${
+                   file.lakeRef && !showLive
+                     ? `<button type="button" class="ws-btn-primary-sm" data-run-lake-preview>▶ Ver muestra (DuckDB)</button>`
+                     : ''
+                 }
                  ${
                    file.lakeRef
                      ? `<button type="button" class="ws-btn-mini" data-create-query-from-table>+ Crear Query SQL</button>`
@@ -1055,6 +1252,11 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       });
     });
 
+    // Explicit opt-in compute: preview sample rows in DuckDB
+    inspectorEl.querySelector('[data-run-lake-preview]')?.addEventListener('click', () => {
+      loadLakePreviewOnDemand(file);
+    });
+
     // Create SQL Query directly from a Lake Table (saved into user Workspace)
     inspectorEl.querySelector('[data-create-query-from-table]')?.addEventListener('click', async () => {
       if (!file.lakeRef) return;
@@ -1118,6 +1320,9 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     state.selectedFileId = null;
     root.querySelectorAll('[data-nav-id]').forEach((b) => b.classList.toggle('is-active', b === btn));
     renderAll();
+    if (state.activeNav === 'documents' || state.activeNav === 'favorites') {
+      ensureViewLoaded(state.activeNav);
+    }
   });
 
   // View mode switch (Grid / List)
@@ -1167,7 +1372,19 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
         }
       }
       if (isLive) {
-        workspaceApi.toggleFavorite(id).catch((err) => showToast(`Error guardando favorito: ${err.message}`));
+        workspaceApi
+          .toggleFavorite(id)
+          .then((res) => {
+            if (state.navCounts) {
+              state.navCounts.favorites = Math.max(0, (state.navCounts.favorites || 0) + (res.favorite ? 1 : -1));
+            }
+            state.viewItems.favorites = null;
+            updateNavCounts();
+            if (state.activeNav === 'favorites') {
+              ensureViewLoaded('favorites', true);
+            }
+          })
+          .catch((err) => showToast(`Error guardando favorito: ${err.message}`));
       }
       updateNavCounts();
       renderStage();
@@ -1195,13 +1412,18 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
         .querySelectorAll('[data-nav-id]')
         .forEach((b) => b.classList.toggle('is-active', b.dataset.navId === nextNav));
       renderAll();
+      if (targetFolder && !targetFolder.loaded) {
+        ensureFolderLoaded(targetFolder);
+      }
     } else {
       state.selectedFileId = id;
       renderStage();
       renderInspector();
       const selected = getAllFilesWithFolder().find((f) => f.id === id);
       if (selected?.lakeRef) {
-        loadLakePreviewIfNeeded(selected);
+        loadTableSchemaIfNeeded(selected);
+      } else if (selected?.source === 'workspace' && !selected.previewLoaded) {
+        loadWorkspaceFilePreviewIfNeeded(selected);
       }
     }
   });

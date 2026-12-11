@@ -605,6 +605,47 @@ body[data-layer='workspace'] {
   gap: 1.35rem;
 }
 
+/* Lazy-loading shimmer skeletons */
+@keyframes ws-shimmer {
+  0% {
+    background-position: -220% 0;
+  }
+  100% {
+    background-position: 220% 0;
+  }
+}
+
+.ws-skeleton-card {
+  background: #FFFFFF;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 16px;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.ws-skeleton-thumb,
+.ws-skeleton-line {
+  background: linear-gradient(90deg, #EEF2F6 25%, #F8FAFC 50%, #EEF2F6 75%);
+  background-size: 220% 100%;
+  animation: ws-shimmer 1.25s infinite linear;
+  border-radius: 10px;
+}
+
+.ws-skeleton-thumb {
+  height: 112px;
+}
+
+.ws-skeleton-line {
+  height: 12px;
+  width: 82%;
+}
+
+.ws-skeleton-line.is-short {
+  width: 50%;
+}
+
 .ws-card {
   background: var(--color-bezel);
   border: 2px solid var(--color-navy);

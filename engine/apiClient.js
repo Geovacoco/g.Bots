@@ -20,6 +20,18 @@ async function requestJson(url, options = {}) {
 }
 
 export const workspaceApi = {
+  getFolderItems(folderId) {
+    return requestJson(`/api/workspace/folders/${encodeURIComponent(folderId)}/items`);
+  },
+
+  getViewItems(viewName) {
+    return requestJson(`/api/workspace/views/${encodeURIComponent(viewName)}`);
+  },
+
+  getFilePreview(fileId) {
+    return requestJson(`/api/workspace/files/${encodeURIComponent(fileId)}/preview`);
+  },
+
   createFolder({ name, owner, description }) {
     return requestJson('/api/workspace/folders', {
       method: 'POST',
@@ -64,6 +76,12 @@ export const workspaceApi = {
     return requestJson(`/api/workspace/items/${encodeURIComponent(itemId)}/favorite`, {
       method: 'PATCH'
     });
+  },
+
+  getTableMetadata(survey, table) {
+    return requestJson(
+      `/api/metadata/surveys/${encodeURIComponent(survey)}/tables/${encodeURIComponent(table)}`
+    );
   },
 
   previewLakeTable(survey, table, limit = 15) {

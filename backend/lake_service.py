@@ -129,6 +129,77 @@ class LakeService:
             self._views_registered = False
             self._ensure_loaded()
 
+    # ── Fast Filesystem Discovery (Zero DuckDB / Zero Parquet Scan) ──
+
+    def list_root_surveys_fast(self) -> dict[str, Any]:
+        """Instant discovery of surveys and table counts using directory listing only (~1ms)."""
+        if not self.available:
+            return {
+                "available": False,
+                "lake_root": str(self.lake_root),
+                "surveys": [],
+                "has_catalog": False,
+            }
+
+        surveys = []
+        for d in sorted(self.lake_root.iterdir()):
+            if not d.is_dir() or d.name.startswith(".") or d.name == "catalog":
+                continue
+            table_dirs = [sd for sd in d.iterdir() if sd.is_dir() and sd.name.startswith("table=")]
+            if table_dirs:
+                surveys.append(
+                    {
+                        "name": d.name,
+                        "tables_count": len(table_dirs),
+                    }
+                )
+
+        has_catalog = (self.lake_root / "catalog" / "manifest.json").exists()
+        return {
+            "available": True,
+            "lake_root": str(self.lake_root),
+            "surveys": surveys,
+            "has_catalog": has_catalog,
+        }
+
+    def list_survey_tables_fast(self, survey: str) -> list[dict[str, Any]]:
+        """Fast listing of a survey's tables from directory layout + manifest.json (no parquet scan)."""
+        survey_dir = self.lake_root / survey
+        if not survey_dir.exists() or not survey_dir.is_dir():
+            raise SurveyNotFoundError(f"Encuesta '{survey}' no encontrada en {self.lake_root}")
+
+        table_names = sorted(
+            sd.name.removeprefix("table=")
+            for sd in survey_dir.iterdir()
+            if sd.is_dir() and sd.name.startswith("table=")
+        )
+
+        # Read manifest.json lightly if available (avoid initializing DuckDB/LakeEngine)
+        entries_by_table: dict[str, list] = {}
+        manifest_path = self.lake_root / "catalog" / "manifest.json"
+        if manifest_path.exists():
+            cat = self._catalog or Catalog(self.lake_root)
+            self._catalog = cat
+            for e in cat.search(survey=survey):
+                entries_by_table.setdefault(e.module, []).append(e)
+
+        out = []
+        for t in table_names:
+            t_entries = entries_by_table.get(t, [])
+            t_rows = sum(e.rows for e in t_entries)
+            t_months = sorted({(e.year, e.month) for e in t_entries if e.month is not None})
+            months_range = _month_ranges(t_months) if t_months else "disponible"
+            out.append(
+                {
+                    "name": t,
+                    "view_name": f"{survey.lower()}_{t.lower()}",
+                    "partitions": len(t_entries),
+                    "total_rows": t_rows,
+                    "months_range": months_range,
+                }
+            )
+        return out
+
     # ── Discovery & Catalog ──────────────────────────────────────
 
     def list_surveys(self) -> list[str]:

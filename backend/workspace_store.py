@@ -28,6 +28,7 @@ from backend.file_generators import (
     write_word_file,
 )
 from backend.lake_service import LakeService
+from backend.metadata_service import MetadataService
 
 
 def _relative_time(iso_str: Optional[str]) -> str:
@@ -138,8 +139,14 @@ class WorkspaceStore:
             return rec.get("preview", {})
         return rec.get("preview", {})
 
-    def _serialize_user_file(self, rec: dict[str, Any], favorites: set[str]) -> dict[str, Any]:
-        return {
+    def _serialize_user_file(
+        self,
+        rec: dict[str, Any],
+        favorites: set[str],
+        include_preview: bool = False,
+        parent_folder_name: Optional[str] = None,
+    ) -> dict[str, Any]:
+        item = {
             "id": rec["id"],
             "name": rec["name"],
             "type": rec["type"],
@@ -148,83 +155,48 @@ class WorkspaceStore:
             "relativeTime": _relative_time(rec.get("updated_at") or rec.get("created_at")),
             "favorite": rec["id"] in favorites,
             "source": "workspace",
+            "parentFolderId": rec.get("folder_id"),
             "diskPath": str((self.storage_root / rec["rel_path"]).resolve()),
             "downloadUrl": f"/api/workspace/files/{rec['id']}/download",
-            "preview": self._build_file_preview(rec),
+            "previewLoaded": include_preview,
+            "preview": self._build_file_preview(rec) if include_preview else None,
         }
+        if parent_folder_name:
+            item["parentFolderName"] = parent_folder_name
+        return item
 
-    # ── Page Schema Builder ──────────────────────────────────────
+    # ── Page Schema Builder (Layer 1: Fast Boot, Pure Metadata) ──
 
-    def build_workspace_page(self, lake_service: LakeService) -> dict[str, Any]:
-        """Build full PageSchema JSON combining C:\\datos\\lake + persisted Workspace folders."""
+    def build_workspace_page(self, metadata_service: MetadataService) -> dict[str, Any]:
+        """Fast initial payload: only top-level folders & counts (zero DuckDB/Parquet/file-body reads)."""
         base = json.loads(self.template_path.read_text(encoding="utf-8"))
-        overview = lake_service.get_catalog_overview()
+        fast_lake = metadata_service.list_root_surveys()
 
         with self._lock:
             favorites = set(self._meta.get("favorites", []))
             user_folders = list(self._meta.get("folders", []))
             user_files = list(self._meta.get("files", []))
 
-        files_by_folder: dict[str, list[dict[str, Any]]] = {}
+        file_counts_by_folder: dict[str, int] = {}
+        doc_count = 0
         for f in user_files:
-            files_by_folder.setdefault(f["folder_id"], []).append(
-                self._serialize_user_file(f, favorites)
-            )
+            fid = f["folder_id"]
+            file_counts_by_folder[fid] = file_counts_by_folder.get(fid, 0) + 1
+            if f.get("type") in ("Excel", "Word"):
+                doc_count += 1
 
         folders: list[dict[str, Any]] = []
+        lake_folder_count = 0
+        total_lake_tables = 0
 
-        # 1. Default Survey folders discovered in C:\datos\lake
-        if overview.get("available"):
-            for survey in overview.get("surveys", []):
+        # 1. Default Survey Lake folders (names & quick counts only — tables load on click)
+        if fast_lake.get("available"):
+            for survey in fast_lake.get("surveys", []):
                 s_name = survey["name"]
+                t_count = survey["tables_count"]
+                total_lake_tables += t_count
+                lake_folder_count += 1
                 folder_id = f"folder-survey-{s_name}"
-                # Default favorite for surveys if never explicitly unfavorited
-                is_fav = folder_id in favorites
-
-                children: list[dict[str, Any]] = []
-                # User-created files inside this survey folder come first
-                children.extend(files_by_folder.get(folder_id, []))
-
-                # Real tables from the lake
-                for tbl in survey.get("tables", []):
-                    t_id = f"lake-{s_name}-{tbl['name']}"
-                    sample_cols = tbl["columns"][:8]
-                    extra_cols = max(0, tbl["columns_count"] - len(sample_cols))
-                    cols_str = ", ".join(sample_cols) + (f" (+{extra_cols})" if extra_cols else "")
-                    children.append(
-                        {
-                            "id": t_id,
-                            "name": f"{tbl['name']}.table",
-                            "type": "Table",
-                            "owner": f"lake/{s_name}",
-                            "roleLabel": "Lake",
-                            "relativeTime": tbl["months_range"],
-                            "favorite": t_id in favorites,
-                            "source": "lake",
-                            "lakeRef": {
-                                "survey": s_name,
-                                "table": tbl["name"],
-                                "viewName": tbl["view_name"],
-                                "columnsCount": tbl["columns_count"],
-                                "partitions": tbl["partitions"],
-                                "totalRows": tbl["total_rows"],
-                                "monthsRange": tbl["months_range"],
-                            },
-                            "preview": {
-                                "kind": "table",
-                                "columns": ["Propiedad", "Valor"],
-                                "rows": [
-                                    ["Encuesta", s_name],
-                                    ["Vista SQL", tbl["view_name"]],
-                                    ["Particiones", str(tbl["partitions"])],
-                                    ["Filas totales", f"{tbl['total_rows']:,}"],
-                                    ["Cobertura", tbl["months_range"]],
-                                    ["Columnas", f"{tbl['columns_count']} ({cols_str})"],
-                                ],
-                            },
-                        }
-                    )
-
                 folders.append(
                     {
                         "id": folder_id,
@@ -232,153 +204,40 @@ class WorkspaceStore:
                         "type": "Folder",
                         "owner": f"datos/lake/{s_name}",
                         "roleLabel": "Survey",
-                        "relativeTime": survey["months_range"],
-                        "favorite": is_fav,
+                        "relativeTime": f"{t_count} tablas",
+                        "favorite": folder_id in favorites,
                         "source": "lake",
                         "surveyName": s_name,
-                        "description": (
-                            f"Encuesta {s_name} ({survey['country']}) · "
-                            f"{len(survey['tables'])} tablas · {survey['total_partitions']} particiones · "
-                            f"{survey['total_rows']:,} filas."
-                        ),
-                        "children": children,
+                        "loaded": False,
+                        "childrenCount": t_count,
+                        "description": f"Encuesta {s_name} en {fast_lake['lake_root']} ({t_count} tablas).",
+                        "children": [],
                     }
                 )
 
-            # 2. Catálogo del Lake folder (manifest + indicadores + dimensiones)
-            catalog_children: list[dict[str, Any]] = []
-            catalog_children.extend(files_by_folder.get("folder-lake-catalog", []))
-
-            manifest_rows = []
-            for s in overview.get("surveys", []):
-                for t in s.get("tables", []):
-                    manifest_rows.append(
-                        [
-                            s["name"],
-                            t["name"],
-                            t["view_name"],
-                            str(t["partitions"]),
-                            f"{t['total_rows']:,}",
-                            t["months_range"],
-                        ]
-                    )
-
-            catalog_children.append(
-                {
-                    "id": "lake-catalog-manifest",
-                    "name": "catalogo_manifest.table",
-                    "type": "Table",
-                    "owner": "datos/lake/catalog",
-                    "roleLabel": "Catálogo",
-                    "relativeTime": f"{overview['manifest_entries']} particiones",
-                    "favorite": "lake-catalog-manifest" in favorites,
-                    "source": "catalog",
-                    "preview": {
-                        "kind": "table",
-                        "columns": ["Encuesta", "Tabla", "Vista SQL", "Particiones", "Filas", "Cobertura"],
-                        "rows": manifest_rows,
-                    },
-                }
-            )
-
-            # Verified indicators table
-            ind_rows = []
-            dim_rows = []
-            for s in overview.get("surveys", []):
-                try:
-                    inds = lake_service.get_indicators(s["name"]).get("indicators", [])
-                    for ind in inds:
-                        ind_rows.append(
-                            [
-                                s["name"],
-                                ind.get("name", ""),
-                                ind.get("agg", ""),
-                                ind.get("unidad", ""),
-                                ind.get("description", ""),
-                            ]
-                        )
-                except Exception:
-                    pass
-                try:
-                    dims = lake_service.get_dimensions(s["name"]).get("dimensions", [])
-                    for d in dims:
-                        vals = d.get("values")
-                        vals_str = (
-                            ", ".join(f"{k}={v}" for k, v in vals.items())
-                            if isinstance(vals, dict)
-                            else "—"
-                        )
-                        dim_rows.append(
-                            [
-                                s["name"],
-                                d.get("name", ""),
-                                d.get("type", "temporal"),
-                                d.get("months", "siempre"),
-                                vals_str,
-                            ]
-                        )
-                except Exception:
-                    pass
-
-            if ind_rows:
-                catalog_children.append(
+            if fast_lake.get("has_catalog"):
+                lake_folder_count += 1
+                folders.append(
                     {
-                        "id": "lake-catalog-indicators",
-                        "name": "indicadores_verificados.table",
-                        "type": "Table",
-                        "owner": "survey_lake/variables",
+                        "id": "folder-lake-catalog",
+                        "name": "Catálogo",
+                        "type": "Folder",
+                        "owner": "datos/lake/catalog",
                         "roleLabel": "Catálogo",
-                        "relativeTime": f"{len(ind_rows)} verificados",
-                        "favorite": "lake-catalog-indicators" in favorites,
+                        "relativeTime": "manifest · variables",
+                        "favorite": "folder-lake-catalog" in favorites,
                         "source": "catalog",
-                        "preview": {
-                            "kind": "table",
-                            "columns": ["Encuesta", "Indicador", "Agregación", "Unidad", "Descripción"],
-                            "rows": ind_rows,
-                        },
+                        "loaded": False,
+                        "childrenCount": 3,
+                        "description": "Manifiesto del lake, indicadores verificados y dimensiones del crosswalk.",
+                        "children": [],
                     }
                 )
 
-            if dim_rows:
-                catalog_children.append(
-                    {
-                        "id": "lake-catalog-dimensions",
-                        "name": "dimensiones_crosswalk.table",
-                        "type": "Table",
-                        "owner": "survey_lake/crosswalk",
-                        "roleLabel": "Catálogo",
-                        "relativeTime": f"{len(dim_rows)} dimensiones",
-                        "favorite": "lake-catalog-dimensions" in favorites,
-                        "source": "catalog",
-                        "preview": {
-                            "kind": "table",
-                            "columns": ["Encuesta", "Dimensión", "Tipo", "Cobertura", "Valores"],
-                            "rows": dim_rows,
-                        },
-                    }
-                )
-
-            folders.append(
-                {
-                    "id": "folder-lake-catalog",
-                    "name": "Catálogo",
-                    "type": "Folder",
-                    "owner": "datos/lake/catalog",
-                    "roleLabel": "Catálogo",
-                    "relativeTime": f"{overview['manifest_entries']} entradas",
-                    "favorite": "folder-lake-catalog" in favorites,
-                    "source": "catalog",
-                    "description": (
-                        f"Manifiesto del lake ({overview['lake_root']}), "
-                        f"indicadores verificados y dimensiones del crosswalk."
-                    ),
-                    "children": catalog_children,
-                }
-            )
-
-        # 3. User-created Workspace folders (persisted on disk)
+        # 2. User-created Workspace folders (metadata only — files load on click)
         for uf in user_folders:
             fid = uf["id"]
+            c_count = file_counts_by_folder.get(fid, 0)
             folders.append(
                 {
                     "id": fid,
@@ -389,21 +248,286 @@ class WorkspaceStore:
                     "relativeTime": _relative_time(uf.get("updated_at") or uf.get("created_at")),
                     "favorite": fid in favorites,
                     "source": "workspace",
+                    "loaded": False,
+                    "childrenCount": c_count,
                     "description": uf.get("description", ""),
-                    "children": files_by_folder.get(fid, []),
+                    "children": [],
                 }
             )
 
-        # Inject dynamic folders & lake status into the PageSchema props
         ws_section = base["sections"][0]
         ws_section["props"]["folders"] = folders
+        ws_section["props"]["navCounts"] = {
+            "survey-lake": lake_folder_count,
+            "workspace": len(user_folders),
+            "documents": doc_count,
+            "favorites": len(favorites),
+        }
         ws_section["props"]["lakeStatus"] = {
-            "connected": overview.get("available", False),
-            "lakeRoot": overview.get("lake_root", ""),
-            "surveys": [s["name"] for s in overview.get("surveys", [])],
-            "manifestEntries": overview.get("manifest_entries", 0),
+            "connected": fast_lake.get("available", False),
+            "lakeRoot": fast_lake.get("lake_root", ""),
+            "surveys": [s["name"] for s in fast_lake.get("surveys", [])],
+            "totalTables": total_lake_tables,
         }
         return base
+
+    # ── On-Demand Lazy Loaders (100% Pure Metadata — Zero DuckDB) ─
+
+    def get_folder_items(self, folder_id: str, metadata_service: MetadataService) -> dict[str, Any]:
+        """Load the children of a single folder on demand using pure metadata."""
+        with self._lock:
+            favorites = set(self._meta.get("favorites", []))
+            user_folders = list(self._meta.get("folders", []))
+            user_files = list(self._meta.get("files", []))
+
+        # Case 1: Survey folder in C:\datos\lake
+        if folder_id.startswith("folder-survey-"):
+            s_name = folder_id.removeprefix("folder-survey-")
+            tables = metadata_service.list_survey_tables(s_name)
+            items = []
+            for tbl in tables:
+                t_id = f"lake-{s_name}-{tbl['name']}"
+                items.append(
+                    {
+                        "id": t_id,
+                        "name": f"{tbl['name']}.table",
+                        "type": "Table",
+                        "owner": f"lake/{s_name}",
+                        "roleLabel": "Lake",
+                        "relativeTime": tbl["months_range"],
+                        "favorite": t_id in favorites,
+                        "source": "lake",
+                        "parentFolderId": folder_id,
+                        "parentFolderName": s_name,
+                        "lakeRef": {
+                            "survey": s_name,
+                            "table": tbl["name"],
+                            "viewName": tbl["view_name"],
+                            "columnsCount": tbl["columns_count"],
+                            "partitions": tbl["partitions"],
+                            "totalRows": tbl["total_rows"],
+                            "monthsRange": tbl["months_range"],
+                        },
+                        "preview": {
+                            "kind": "table",
+                            "columns": ["Propiedad", "Valor"],
+                            "rows": [
+                                ["Encuesta", s_name],
+                                ["Vista SQL", tbl["view_name"]],
+                                ["Columnas", str(tbl["columns_count"])],
+                                ["Particiones", str(tbl["partitions"])],
+                                ["Filas totales", f"{tbl['total_rows']:,}"],
+                                ["Cobertura", tbl["months_range"]],
+                            ],
+                        },
+                    }
+                )
+            return {"folderId": folder_id, "items": items}
+
+        # Case 2: Catálogo folder (manifest + indicadores + dimensiones — 0 DuckDB)
+        if folder_id == "folder-lake-catalog":
+            cat_meta = metadata_service.get_catalog_metadata_tables()
+            items: list[dict[str, Any]] = []
+
+            items.append(
+                {
+                    "id": "lake-catalog-manifest",
+                    "name": "catalogo_manifest.table",
+                    "type": "Table",
+                    "owner": "datos/lake/catalog",
+                    "roleLabel": "Catálogo",
+                    "relativeTime": f"{cat_meta['manifest_entries']} particiones",
+                    "favorite": "lake-catalog-manifest" in favorites,
+                    "source": "catalog",
+                    "parentFolderId": folder_id,
+                    "parentFolderName": "Catálogo",
+                    "preview": {
+                        "kind": "table",
+                        "columns": ["Encuesta", "Tabla", "Vista SQL", "Particiones", "Filas", "Cobertura"],
+                        "rows": cat_meta["manifest_rows"],
+                    },
+                }
+            )
+
+            if cat_meta["indicator_rows"]:
+                items.append(
+                    {
+                        "id": "lake-catalog-indicators",
+                        "name": "indicadores_verificados.table",
+                        "type": "Table",
+                        "owner": "survey_lake/variables",
+                        "roleLabel": "Catálogo",
+                        "relativeTime": f"{len(cat_meta['indicator_rows'])} verificados",
+                        "favorite": "lake-catalog-indicators" in favorites,
+                        "source": "catalog",
+                        "parentFolderId": folder_id,
+                        "parentFolderName": "Catálogo",
+                        "preview": {
+                            "kind": "table",
+                            "columns": ["Encuesta", "Indicador", "Agregación", "Unidad", "Descripción"],
+                            "rows": cat_meta["indicator_rows"],
+                        },
+                    }
+                )
+
+            if cat_meta["dimension_rows"]:
+                items.append(
+                    {
+                        "id": "lake-catalog-dimensions",
+                        "name": "dimensiones_crosswalk.table",
+                        "type": "Table",
+                        "owner": "survey_lake/crosswalk",
+                        "roleLabel": "Catálogo",
+                        "relativeTime": f"{len(cat_meta['dimension_rows'])} dimensiones",
+                        "favorite": "lake-catalog-dimensions" in favorites,
+                        "source": "catalog",
+                        "parentFolderId": folder_id,
+                        "parentFolderName": "Catálogo",
+                        "preview": {
+                            "kind": "table",
+                            "columns": ["Encuesta", "Dimensión", "Tipo", "Mapeo", "Valores"],
+                            "rows": cat_meta["dimension_rows"],
+                        },
+                    }
+                )
+
+            return {"folderId": folder_id, "items": items}
+
+        # Case 3: User-created Workspace folder (lightweight metadata, previews load on click)
+        folder_rec = next((f for f in user_folders if f["id"] == folder_id), None)
+        if folder_rec is None:
+            raise KeyError(f"Carpeta no encontrada: {folder_id}")
+
+        folder_files = [
+            self._serialize_user_file(f, favorites, include_preview=False, parent_folder_name=folder_rec["name"])
+            for f in user_files
+            if f["folder_id"] == folder_id
+        ]
+        return {"folderId": folder_id, "items": folder_files}
+
+    def get_file_preview(self, file_id: str) -> dict[str, Any]:
+        """Read and return the real preview for a single user file on demand."""
+        rec, _ = self.get_file_record(file_id)
+        return {
+            "id": file_id,
+            "preview": self._build_file_preview(rec),
+        }
+
+    def get_view_items(self, view_name: str, metadata_service: MetadataService) -> dict[str, Any]:
+        """Load filtered views (documents / favorites) only when activated by the user."""
+        if view_name not in ("documents", "favorites"):
+            raise ValueError(f"Vista no soportada: {view_name}")
+
+        with self._lock:
+            favorites = set(self._meta.get("favorites", []))
+            user_folders = list(self._meta.get("folders", []))
+            user_files = list(self._meta.get("files", []))
+
+        folder_names = {f["id"]: f["name"] for f in user_folders}
+
+        if view_name == "documents":
+            docs = [
+                self._serialize_user_file(
+                    f,
+                    favorites,
+                    include_preview=False,
+                    parent_folder_name=folder_names.get(f["folder_id"], "Workspace"),
+                )
+                for f in user_files
+                if f.get("type") in ("Excel", "Word")
+            ]
+            return {"view": "documents", "items": docs}
+
+        # view_name == "favorites"
+        items: list[dict[str, Any]] = []
+        fast_lake = metadata_service.list_root_surveys()
+
+        # Favorited lake folders
+        if fast_lake.get("available"):
+            for s in fast_lake.get("surveys", []):
+                fid = f"folder-survey-{s['name']}"
+                if fid in favorites:
+                    items.append(
+                        {
+                            "id": fid,
+                            "name": s["name"],
+                            "type": "Folder",
+                            "owner": f"datos/lake/{s['name']}",
+                            "roleLabel": "Survey",
+                            "relativeTime": f"{s['tables_count']} tablas",
+                            "favorite": True,
+                            "source": "lake",
+                            "childrenCount": s["tables_count"],
+                            "children": [],
+                        }
+                    )
+            if fast_lake.get("has_catalog") and "folder-lake-catalog" in favorites:
+                items.append(
+                    {
+                        "id": "folder-lake-catalog",
+                        "name": "Catálogo",
+                        "type": "Folder",
+                        "owner": "datos/lake/catalog",
+                        "roleLabel": "Catálogo",
+                        "relativeTime": "manifest · variables",
+                        "favorite": True,
+                        "source": "catalog",
+                        "childrenCount": 3,
+                        "children": [],
+                    }
+                )
+
+        # Favorited user folders
+        file_counts: dict[str, int] = {}
+        for f in user_files:
+            file_counts[f["folder_id"]] = file_counts.get(f["folder_id"], 0) + 1
+
+        for uf in user_folders:
+            if uf["id"] in favorites:
+                items.append(
+                    {
+                        "id": uf["id"],
+                        "name": uf["name"],
+                        "type": "Folder",
+                        "owner": uf.get("owner", "geovacoco@gmail.com"),
+                        "roleLabel": "Owner",
+                        "relativeTime": _relative_time(uf.get("updated_at") or uf.get("created_at")),
+                        "favorite": True,
+                        "source": "workspace",
+                        "childrenCount": file_counts.get(uf["id"], 0),
+                        "children": [],
+                    }
+                )
+
+        # Favorited user files
+        for f in user_files:
+            if f["id"] in favorites:
+                items.append(
+                    self._serialize_user_file(
+                        f,
+                        favorites,
+                        include_preview=False,
+                        parent_folder_name=folder_names.get(f["folder_id"], "Workspace"),
+                    )
+                )
+
+        # Favorited lake tables (only scan survey tables if any lake-* id is favorited)
+        lake_fav_ids = [fid for fid in favorites if fid.startswith("lake-")]
+        if lake_fav_ids and fast_lake.get("available"):
+            for s in fast_lake.get("surveys", []):
+                prefix = f"lake-{s['name']}-"
+                if any(fid.startswith(prefix) for fid in lake_fav_ids):
+                    folder_data = self.get_folder_items(f"folder-survey-{s['name']}", metadata_service)
+                    for tbl_item in folder_data["items"]:
+                        if tbl_item["id"] in favorites:
+                            items.append(tbl_item)
+            if any(fid.startswith("lake-catalog-") for fid in lake_fav_ids):
+                cat_data = self.get_folder_items("folder-lake-catalog", metadata_service)
+                for cat_item in cat_data["items"]:
+                    if cat_item["id"] in favorites:
+                        items.append(cat_item)
+
+        return {"view": "favorites", "items": items}
 
     # ── Mutations ────────────────────────────────────────────────
 
@@ -442,6 +566,8 @@ class WorkspaceStore:
             "relativeTime": "just now",
             "favorite": False,
             "source": "workspace",
+            "loaded": True,
+            "childrenCount": 0,
             "description": rec["description"],
             "children": [],
         }
@@ -583,7 +709,7 @@ class WorkspaceStore:
             self._save_meta()
             favorites = set(self._meta.get("favorites", []))
 
-        return self._serialize_user_file(rec, favorites)
+        return self._serialize_user_file(rec, favorites, include_preview=True)
 
     def get_file_record(self, file_id: str) -> tuple[dict[str, Any], Path]:
         with self._lock:
@@ -610,7 +736,7 @@ class WorkspaceStore:
                     break
             self._save_meta()
             favorites = set(self._meta.get("favorites", []))
-        return self._serialize_user_file(rec, favorites)
+        return self._serialize_user_file(rec, favorites, include_preview=True)
 
     def delete_file(self, file_id: str) -> bool:
         rec, fpath = self.get_file_record(file_id)

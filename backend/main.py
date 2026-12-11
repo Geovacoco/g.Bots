@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from backend.config import FRONTEND_ROOT, LAKE_ROOT, MAX_QUERY_ROWS
 from backend.file_generators import run_python_script
 from backend.lake_service import LAKE_ERRORS, LakeService
+from backend.metadata_service import MetadataService
 from backend.workspace_store import WorkspaceStore
 
 # ── Pydantic Models ──────────────────────────────────────────────
@@ -78,8 +79,10 @@ class IndicatorsQueryRequest(BaseModel):
 def create_app(
     lake_service: Optional[LakeService] = None,
     workspace_store: Optional[WorkspaceStore] = None,
+    metadata_service: Optional[MetadataService] = None,
 ) -> FastAPI:
     lake = lake_service or LakeService(LAKE_ROOT)
+    metadata = metadata_service or MetadataService(lake.lake_root)
     store = workspace_store or WorkspaceStore()
 
     app = FastAPI(
@@ -104,22 +107,52 @@ def create_app(
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
         return response
 
-    # ── Health & Workspace ───────────────────────────────────────
+    # ── Health & Metadata Plane (Zero DuckDB) ────────────────────
 
     @app.get("/api/health")
     def health():
-        overview = lake.get_catalog_overview()
+        root = metadata.list_root_surveys()
         return {
             "status": "ok",
-            "lake_available": overview["available"],
-            "lake_root": overview["lake_root"],
-            "surveys": [s["name"] for s in overview["surveys"]],
-            "manifest_entries": overview["manifest_entries"],
+            "lake_available": root["available"],
+            "lake_root": root["lake_root"],
+            "surveys": [s["name"] for s in root["surveys"]],
+            "has_catalog": root["has_catalog"],
         }
 
     @app.get("/api/workspace")
     def get_workspace():
-        return store.build_workspace_page(lake)
+        return store.build_workspace_page(metadata)
+
+    @app.get("/api/workspace/folders/{folder_id}/items")
+    def get_folder_items(folder_id: str):
+        try:
+            return store.get_folder_items(folder_id, metadata)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except LAKE_ERRORS as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/workspace/views/{view_name}")
+    def get_view_items(view_name: str):
+        try:
+            return store.get_view_items(view_name, metadata)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/metadata/surveys/{survey}/tables/{table}")
+    def get_table_metadata(survey: str, table: str):
+        try:
+            return metadata.get_table_metadata(survey=survey, table=table)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/workspace/files/{file_id}/preview")
+    def get_file_preview(file_id: str):
+        try:
+            return store.get_file_preview(file_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/workspace/folders", status_code=201)
     def create_folder(req: CreateFolderRequest):
