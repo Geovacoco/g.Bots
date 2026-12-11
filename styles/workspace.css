@@ -185,7 +185,6 @@ body[data-layer='workspace'] {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  margin-bottom: 0.85rem;
 }
 
 .ws-lake-path {
@@ -555,20 +554,46 @@ body[data-layer='workspace'] {
   padding: 1.5rem 2rem 2.5rem;
 }
 
+/* Drive-style floating bottom-left snackbar */
 .ws-toast-bar {
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-  color: var(--color-primary);
-  background: #E0F4FE;
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  border-radius: 9px;
-  padding: 0.45rem 0.85rem;
-  margin-bottom: 1rem;
-  display: none;
+  position: fixed;
+  left: 1.5rem;
+  bottom: 1.5rem;
+  z-index: 95;
+  font-family: var(--font-ui);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #F8FAFC;
+  background: var(--color-navy);
+  border: 1.5px solid rgba(56, 189, 248, 0.35);
+  border-radius: 10px;
+  padding: 0.7rem 1.15rem;
+  box-shadow: 0 10px 28px rgba(11, 31, 59, 0.28);
+  opacity: 0;
+  transform: translateY(16px) scale(0.96);
+  pointer-events: none;
+  transition: opacity 0.2s cubic-bezier(0.2, 0, 0, 1), transform 0.24s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .ws-toast-bar.is-visible {
-  display: inline-block;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+/* Smooth Drive-style card/row exit when moving to trash */
+.ws-card.is-removing {
+  opacity: 0;
+  transform: scale(0.86) translateY(8px);
+  pointer-events: none;
+  transition: opacity 0.22s cubic-bezier(0.4, 0, 0.2, 1), transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.ws-list-row.is-removing {
+  opacity: 0;
+  transform: translateX(-14px);
+  pointer-events: none;
+  transition: opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1), transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 /* =========================
@@ -1294,6 +1319,142 @@ body[data-layer='workspace'] {
   font-family: var(--font-mono);
   color: var(--color-navy);
   font-weight: 600;
+}
+
+/* =========================
+   PLATFORM CONFIRM DIALOG (DRIVE-STYLE TRANSITION)
+   ========================= */
+.ws-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(11, 31, 59, 0.38);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.ws-confirm-backdrop.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ws-confirm-backdrop.is-closing {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s cubic-bezier(0.4, 0, 1, 1);
+}
+
+.ws-confirm-dialog {
+  width: min(400px, 100%);
+  background: #FFFFFF;
+  border: 2px solid var(--color-navy);
+  border-radius: 18px;
+  padding: 1.5rem 1.45rem 1.35rem;
+  box-shadow: 0 6px 0 var(--color-navy), 0 20px 44px rgba(11, 31, 59, 0.24);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.7rem;
+  opacity: 0;
+  transform: translateY(14px) scale(0.92);
+  transition:
+    opacity 0.22s cubic-bezier(0.2, 0, 0, 1),
+    transform 0.26s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.ws-confirm-backdrop.is-open .ws-confirm-dialog {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.ws-confirm-backdrop.is-closing .ws-confirm-dialog {
+  opacity: 0;
+  transform: translateY(6px) scale(0.95);
+  transition:
+    opacity 0.16s cubic-bezier(0.4, 0, 1, 1),
+    transform 0.16s cubic-bezier(0.4, 0, 1, 1);
+}
+
+.ws-confirm-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #FEE2E2;
+  color: #DC2626;
+  border: 1.5px solid #FECACA;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ws-confirm-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.ws-confirm-title {
+  margin: 0.15rem 0 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--color-navy);
+  line-height: 1.35;
+}
+
+.ws-confirm-detail {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #64748B;
+  line-height: 1.5;
+}
+
+.ws-confirm-actions {
+  width: 100%;
+  margin-top: 0.65rem;
+  display: flex;
+  gap: 0.65rem;
+  justify-content: center;
+}
+
+.ws-confirm-cancel,
+.ws-confirm-danger {
+  flex: 1;
+  height: 40px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-ui);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.ws-confirm-cancel {
+  background: #FFFFFF;
+  color: var(--color-navy);
+  border: 1.5px solid #CBD5E1;
+}
+
+.ws-confirm-cancel:hover {
+  border-color: var(--color-navy);
+  background: #F8FAFC;
+}
+
+.ws-confirm-danger {
+  background: #EF4444;
+  color: #FFFFFF;
+  border: 2px solid var(--color-navy);
+  box-shadow: 0 3px 0 var(--color-navy);
+}
+
+.ws-confirm-danger:hover {
+  background: #DC2626;
+  transform: translateY(-1px);
 }
 
 @media (max-width: 1024px) {

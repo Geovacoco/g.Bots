@@ -17,7 +17,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
   const activeInitials = (activeEmail?.[0] || user.initials || 'G').toUpperCase();
 
   const state = {
-    activeNav: 'workspace', // 'workspace' | 'survey-lake' | 'documents' | 'favorites'
+    activeNav: leftNav[0]?.id || 'survey-lake', // 'survey-lake' | 'workspace' | 'documents' | 'favorites'
     openFolderId: null,     // null = root folders; string = inside that folder
     createType: studio.folderCreateTabs[0].id,
     viewMode: 'grid',       // 'grid' | 'list'
@@ -125,6 +125,9 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
 
     <!-- RIGHT INSPECTOR DRAWER -->
     <aside class="ws-inspector" data-ws-inspector aria-hidden="true"></aside>
+
+    <!-- PLATFORM CONFIRM DIALOG -->
+    <div class="ws-confirm-backdrop" data-ws-confirm-backdrop aria-hidden="true"></div>
   `;
 
   // DOM refs
@@ -132,6 +135,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
   const breadcrumbsEl = root.querySelector('[data-ws-breadcrumbs]');
   const stageEl = root.querySelector('[data-ws-stage]');
   const inspectorEl = root.querySelector('[data-ws-inspector]');
+  const confirmBackdropEl = root.querySelector('[data-ws-confirm-backdrop]');
   const searchInput = root.querySelector('[data-ws-search]');
   const toastEl = root.querySelector('[data-ws-toast]');
 
@@ -199,42 +203,117 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     return true;
   }
 
+  function showConfirmModal({ title, detail, confirmLabel = 'Eliminar', cancelLabel = 'Cancelar' }) {
+    return new Promise((resolve) => {
+      confirmBackdropEl.innerHTML = `
+        <div class="ws-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="ws-confirm-title">
+          <div class="ws-confirm-icon" aria-hidden="true">${getTrashSvg()}</div>
+          <h3 id="ws-confirm-title" class="ws-confirm-title">${escapeHtml(title)}</h3>
+          ${detail ? `<p class="ws-confirm-detail">${escapeHtml(detail)}</p>` : ''}
+          <div class="ws-confirm-actions">
+            <button type="button" class="ws-confirm-cancel" data-confirm-cancel>${escapeHtml(cancelLabel)}</button>
+            <button type="button" class="ws-confirm-danger" data-confirm-ok>${escapeHtml(confirmLabel)}</button>
+          </div>
+        </div>
+      `;
+
+      let closed = false;
+      const cleanup = (accepted) => {
+        if (closed) return;
+        closed = true;
+        document.removeEventListener('keydown', onKeyDown);
+        confirmBackdropEl.classList.remove('is-open');
+        confirmBackdropEl.classList.add('is-closing');
+        confirmBackdropEl.setAttribute('aria-hidden', 'true');
+        setTimeout(() => {
+          confirmBackdropEl.classList.remove('is-closing');
+          confirmBackdropEl.innerHTML = '';
+          resolve(accepted);
+        }, 180);
+      };
+
+      const onKeyDown = (e) => {
+        if (e.key === 'Escape') cleanup(false);
+      };
+
+      confirmBackdropEl.onclick = (e) => {
+        if (e.target === confirmBackdropEl) cleanup(false);
+      };
+      confirmBackdropEl.querySelector('[data-confirm-cancel]')?.addEventListener('click', () => cleanup(false));
+      confirmBackdropEl.querySelector('[data-confirm-ok]')?.addEventListener('click', () => cleanup(true));
+
+      document.addEventListener('keydown', onKeyDown);
+      confirmBackdropEl.setAttribute('aria-hidden', 'false');
+      // Double rAF so the browser paints the initial scale(0.92)/opacity:0 state before animating in
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          confirmBackdropEl.classList.add('is-open');
+          confirmBackdropEl.querySelector('[data-confirm-cancel]')?.focus();
+        });
+      });
+    });
+  }
+
+  function animateItemRemoval(itemId) {
+    return new Promise((resolve) => {
+      const el = stageEl.querySelector(`[data-item-id="${CSS.escape(itemId)}"]`);
+      if (!el) {
+        resolve();
+        return;
+      }
+      el.classList.add('is-removing');
+      setTimeout(resolve, 220);
+    });
+  }
+
   async function handleRemoveItem(id, kind) {
     if (kind === 'folder') {
       const folder = state.folders.find((f) => f.id === id);
       if (!folder || !isRemovableItem(folder)) return;
       const count = folder.children?.length || 0;
-      const msg =
+      const detail =
         count > 0
-          ? `¿Eliminar la carpeta "${folder.name}" y sus ${count} archivo(s) del disco?`
-          : `¿Eliminar la carpeta "${folder.name}"?`;
-      if (!window.confirm(msg)) return;
+          ? `También se eliminarán sus ${count} archivo${count === 1 ? '' : 's'} de forma permanente.`
+          : 'Esta acción eliminará el folder de tu Workspace.';
+      const confirmed = await showConfirmModal({
+        title: `¿Quieres eliminar el folder "${folder.name}"?`,
+        detail,
+        confirmLabel: 'Eliminar folder'
+      });
+      if (!confirmed) return;
 
       try {
         if (isLive) {
           await workspaceApi.deleteFolder(folder.id);
         }
+        await animateItemRemoval(folder.id);
         state.folders = state.folders.filter((f) => f.id !== folder.id);
         if (state.openFolderId === folder.id) {
           state.openFolderId = null;
           state.selectedFileId = null;
         }
         renderAll();
-        showToast(`Carpeta eliminada: ${folder.name}`);
+        showToast(`Se eliminó el folder "${folder.name}"`);
       } catch (err) {
-        showToast(`Error eliminando carpeta: ${err.message}`);
+        showToast(`Error eliminando folder: ${err.message}`);
       }
       return;
     }
 
     const file = getAllFilesWithFolder().find((f) => f.id === id);
     if (!file || !isRemovableItem(file)) return;
-    if (!window.confirm(`¿Eliminar el archivo "${file.name}"?`)) return;
+    const confirmed = await showConfirmModal({
+      title: `¿Quieres eliminar "${file.name}"?`,
+      detail: 'El archivo se eliminará de forma permanente de tu Workspace.',
+      confirmLabel: 'Eliminar archivo'
+    });
+    if (!confirmed) return;
 
     try {
       if (isLive) {
         await workspaceApi.deleteFile(file.id);
       }
+      await animateItemRemoval(file.id);
       for (const f of state.folders) {
         f.children = f.children.filter((c) => c.id !== file.id);
       }
@@ -243,7 +322,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       }
       state.runResults.delete(file.id);
       renderAll();
-      showToast(`Archivo eliminado: ${file.name}`);
+      showToast(`Se eliminó "${file.name}"`);
     } catch (err) {
       showToast(`Error eliminando archivo: ${err.message}`);
     }
@@ -301,7 +380,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
   function renderStudioCard() {
     const openFolder = getOpenFolder();
 
-    // Si estamos en la sección Survey Lake: mostrar estado del lake y botón para refrescar catálogo
+    // Si estamos en la sección Survey Lake: mostrar estado del lake conectado
     if (state.activeNav === 'survey-lake') {
       const lakeFolders = getLakeFolders();
       const surveyCount = lakeFolders.filter((f) => f.source === 'lake').length;
@@ -320,39 +399,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
             <span><strong>${totalTables}</strong> tablas</span>
           </div>
         </div>
-        <button type="button" class="ws-btn-coral-full" data-refresh-lake>
-          ↻ Actualizar Lake
-        </button>
       `;
-
-      studioCardEl.querySelector('[data-refresh-lake]')?.addEventListener('click', async (e) => {
-        if (!isLive) {
-          showToast('Conecta el backend FastAPI para sincronizar con C:\\datos\\lake.');
-          return;
-        }
-        const btn = e.currentTarget;
-        btn.disabled = true;
-        btn.textContent = 'Actualizando...';
-        try {
-          await workspaceApi.refreshLake();
-          const resp = await fetch('/api/workspace');
-          if (resp.ok) {
-            const freshPage = await resp.json();
-            const freshFolders = freshPage?.sections?.[0]?.props?.folders || [];
-            state.folders = freshFolders.map((f) => ({
-              ...f,
-              children: (f.children || []).map((c) => ({ ...c }))
-            }));
-          }
-          renderAll();
-          showToast('Catálogo del Survey Lake actualizado.');
-        } catch (err) {
-          showToast(`Error actualizando lake: ${err.message}`);
-        } finally {
-          btn.disabled = false;
-          btn.textContent = '↻ Actualizar Lake';
-        }
-      });
       return;
     }
 
@@ -625,7 +672,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       !openFolder && state.activeNav === 'workspace'
         ? 'Aún no tienes carpetas en tu Workspace. Crea tu primera carpeta en el panel izquierdo o explora tus datos en Survey Lake.'
         : !openFolder && state.activeNav === 'survey-lake'
-          ? 'No se detectaron encuestas en el Survey Lake. Verifica C:\\datos\\lake y presiona "Actualizar Lake".'
+          ? 'No se detectaron encuestas en el Survey Lake. Verifica la ruta configurada (C:\\datos\\lake).'
           : 'Esta carpeta aún no tiene archivos. Usa el panel izquierdo para agregar Queries, Scripts, Tablas, Excel o Word.';
 
     const cardsHtml =

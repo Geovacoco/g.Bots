@@ -19,8 +19,8 @@
           "initials": "G"
         },
         "leftNav": [
-          { "id": "workspace", "label": "Workspace", "icon": "folder" },
           { "id": "survey-lake", "label": "Survey Lake", "icon": "database" },
+          { "id": "workspace", "label": "Workspace", "icon": "folder" },
           { "id": "documents", "label": "Documentos", "icon": "doc" },
           { "id": "favorites", "label": "Favoritos", "icon": "star" }
         ],

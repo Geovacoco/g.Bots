@@ -10,7 +10,7 @@ Aplicación web de dos capas (Capa 1: Landing, Capa 2: Workspace jerárquico por
 - **Dependencias locales fuera del repo:**
   - Data lake Parquet + catálogo: `C:\datos\lake` (`GEIH` 2021–2026 + `catalog\manifest.json`).
   - Librería del motor semántico: `C:\dev\survey-lake` (instalada en editable dentro de `backend\.venv`).
-- **Archivos creados por el usuario en el Workspace:** se guardan en `C:\dev\frontend\workspace_files\` (ignorado en `.gitignore`) + índice `_workspace_meta.json`. El lake `C:\datos\lake` se usa en **solo lectura**.
+- **Archivos creados por el usuario en el Workspace:** se guardan fuera del repo en `C:\datos\workspace\` + índice `_workspace_meta.json`. El lake `C:\datos\lake` se usa en **solo lectura**.
 - **Verificado:** 4/4 pruebas de integración en `backend/tests/test_api.py` pasando contra `C:\datos\lake`.
 
 ## Arquitectura
@@ -21,7 +21,7 @@ Navegador (index.html, engine/, components/, styles/)
    ├── GET /                    ──► FastAPI sirve archivos estáticos del frontend
    └── fetch('/api/...')        ──► FastAPI (backend/main.py, puerto 8000)
                                        ├── LakeService (DuckDB + survey_lake) ──► C:\datos\lake (solo lectura)
-                                       └── WorkspaceStore + FileGenerators    ──► workspace_files/ (en disco)
+                                       └── WorkspaceStore + FileGenerators    ──► C:\datos\workspace\ (en disco)
 ```
 
 ### Módulos principales

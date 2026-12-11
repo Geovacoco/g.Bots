@@ -13,9 +13,9 @@ LAKE_ROOT = Path(os.environ.get("SURVEY_LAKE_ROOT", r"C:\datos\lake"))
 # Optional survey-lake source path (used if not installed in venv)
 SURVEY_LAKE_SRC = Path(os.environ.get("SURVEY_LAKE_SRC", r"C:\dev\survey-lake"))
 
-# Directory on disk where Workspace folders & created files live
+# Directory on disk where Workspace folders & created files live (stateful data outside the repo)
 WORKSPACE_STORAGE_ROOT = Path(
-    os.environ.get("WORKSPACE_STORAGE_ROOT", str(FRONTEND_ROOT / "workspace_files"))
+    os.environ.get("WORKSPACE_STORAGE_ROOT", r"C:\datos\workspace")
 )
 
 # Metadata index for user folders, files, favorites, and lineage
