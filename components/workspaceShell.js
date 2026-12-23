@@ -1,5 +1,9 @@
 import { renderBrandLogoMarkup } from './brandLogo.js';
 import { workspaceApi } from '../engine/apiClient.js';
+import {
+  createDefaultNotebookConfig,
+  renderQueryNotebook
+} from './queryNotebook.js';
 
 /**
  * Componente Workspace Shell v3 (Capa 2)
@@ -30,6 +34,8 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     createType: studio.folderCreateTabs[0].id,
     viewMode: 'grid',       // 'grid' | 'list'
     searchQuery: '',
+    typeFilter: 'ALL',      // 'ALL' | 'Query' | 'Script' | 'Table' | 'Excel' | 'Word'
+    sortMode: 'default',    // 'default' | 'az' | 'za'
     showTutorial: !isLive,
     folders: initialFolders.map((f) => ({
       ...f,
@@ -38,6 +44,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       children: (f.children || []).map((c) => ({ ...c }))
     })),
     selectedFileId: null,
+    detailTab: 'overview',  // 'overview' | 'details'
     // Lazy on-demand caches
     navCounts: initialNavCounts ? { ...initialNavCounts } : null,
     viewItems: { documents: null, favorites: null },
@@ -81,11 +88,6 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
             )
             .join('')}
         </nav>
-
-        <!-- Tarjeta de creación contextual (Carpeta en raíz / Archivo dentro de carpeta) -->
-        <div class="ws-create-card" data-studio-card></div>
-
-        <p class="ws-privacy-note">${studio.privacyNote}</p>
       </div>
 
       <!-- Pie con usuario y Salir -->
@@ -110,6 +112,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
               <line x1="20" y1="20" x2="16.65" y2="16.65" />
             </svg>
             <input type="text" class="ws-search-input" data-ws-search placeholder="${searchPlaceholder}" aria-label="Buscar en el Workspace" />
+            <kbd class="ws-search-kbd">CTRL+P</kbd>
           </div>
 
           <div class="ws-view-switch" role="group" aria-label="Modo de vista">
@@ -129,17 +132,18 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
               </svg>
             </button>
           </div>
+
+          <div class="ws-header-create-slot" data-studio-card></div>
         </div>
       </header>
 
       <div class="ws-canvas-body">
+        <div class="ws-utility-strip" data-ws-filters></div>
         <div class="ws-toast-bar" data-ws-toast aria-live="polite"></div>
         <div class="ws-content-stage" data-ws-stage></div>
+        <section class="ws-detail-page" data-ws-inspector aria-hidden="true"></section>
       </div>
     </div>
-
-    <!-- RIGHT INSPECTOR DRAWER -->
-    <aside class="ws-inspector" data-ws-inspector aria-hidden="true"></aside>
 
     <!-- PLATFORM CONFIRM DIALOG -->
     <div class="ws-confirm-backdrop" data-ws-confirm-backdrop aria-hidden="true"></div>
@@ -147,8 +151,10 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
 
   // DOM refs
   const studioCardEl = root.querySelector('[data-studio-card]');
+  const canvasWrapEl = root.querySelector('.ws-canvas-wrap');
   const breadcrumbsEl = root.querySelector('[data-ws-breadcrumbs]');
   const stageEl = root.querySelector('[data-ws-stage]');
+  const filtersEl = root.querySelector('[data-ws-filters]');
   const inspectorEl = root.querySelector('[data-ws-inspector]');
   const confirmBackdropEl = root.querySelector('[data-ws-confirm-backdrop]');
   const searchInput = root.querySelector('[data-ws-search]');
@@ -181,6 +187,165 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
 
   function getLakeFolders() {
     return state.folders.filter((f) => isLakeFolder(f));
+  }
+
+  function isNotebookFile(file) {
+    if (!file) return false;
+    const name = String(file.name || '').toLowerCase();
+    if (file.type === 'Notebook' || name.includes('.gbnb') || file.preview?.kind === 'notebook') {
+      return true;
+    }
+    const rawCode = typeof file.preview?.code === 'string' ? file.preview.code.trim() : '';
+    if (rawCode.startsWith('{') && (rawCode.includes('"cells"') || rawCode.includes('"source"'))) {
+      try {
+        const parsed = JSON.parse(rawCode);
+        return Boolean(parsed && (Array.isArray(parsed.cells) || parsed.source));
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  function getAvailableLakeTables() {
+    const tables = [];
+    for (const folder of getLakeFolders()) {
+      for (const child of folder.children || []) {
+        if (child.lakeRef) {
+          const cachedSchema = state.tableSchemas.get(child.id);
+          const cols =
+            cachedSchema && !cachedSchema.error
+              ? cachedSchema.rows.map((r) => String(r[0]))
+              : [];
+          tables.push({
+            id: child.id,
+            survey: child.lakeRef.survey,
+            table: child.lakeRef.table,
+            viewName: child.lakeRef.viewName,
+            columns: cols
+          });
+        }
+      }
+    }
+    return tables;
+  }
+
+  async function ensureAllLakeFoldersLoaded() {
+    if (!isLive) return;
+    const unloaded = getLakeFolders().filter((f) => f.source === 'lake' && !f.loaded);
+    if (unloaded.length === 0) return;
+    await Promise.all(
+      unloaded.map(async (folder) => {
+        try {
+          const data = await workspaceApi.getFolderItems(folder.id);
+          folder.children = (data.items || []).map((c) => ({ ...c }));
+          folder.childrenCount = folder.children.length;
+          folder.loaded = true;
+        } catch {
+          // ignore individual folder errors
+        }
+      })
+    );
+  }
+
+  async function createVisualNotebook({ targetFolder = null, name = '', presetSource = null } = {}) {
+    await ensureAllLakeFoldersLoaded();
+
+    let folder =
+      targetFolder && !isLakeFolder(targetFolder)
+        ? targetFolder
+        : getWorkspaceFolders()[0] || null;
+
+    if (!folder) {
+      if (isLive) {
+        folder = await ensureTargetWorkspaceFolder(null, 'Notebooks');
+      } else {
+        folder = {
+          id: `folder-${Date.now()}`,
+          name: 'Notebooks',
+          type: 'Folder',
+          owner: activeEmail,
+          roleLabel: 'Owner',
+          relativeTime: 'just now',
+          favorite: false,
+          source: 'workspace',
+          loaded: true,
+          childrenCount: 0,
+          children: []
+        };
+        state.folders.unshift(folder);
+      }
+    }
+
+    const availableTables = getAvailableLakeTables();
+    const effectivePreset =
+      presetSource ||
+      (availableTables[0]
+        ? {
+            survey: availableTables[0].survey,
+            table: availableTables[0].table,
+            viewName: availableTables[0].viewName,
+            columns: availableTables[0].columns || []
+          }
+        : {});
+
+    const shortStem = (str) =>
+      String(str || '')
+        .replace(/\.gbnb$/i, '')
+        .slice(0, 14)
+        .replace(/_+$/g, '');
+
+    const baseName = name
+      ? shortStem(name)
+      : presetSource?.table
+        ? `nb_${shortStem(presetSource.table).slice(0, 11)}`
+        : `nb_${shortStem(effectivePreset?.survey || 'lake').toLowerCase()}`;
+    const nbName = `${baseName || 'notebook'}.gbnb`;
+
+    const nbConfig = createDefaultNotebookConfig(effectivePreset);
+    const jsonContent = JSON.stringify(nbConfig, null, 2);
+
+    let created;
+    if (isLive) {
+      try {
+        created = await workspaceApi.createFile(folder.id, {
+          name: nbName,
+          type: 'Notebook',
+          owner: activeEmail,
+          content: jsonContent
+        });
+        created.type = 'Notebook';
+        created.preview = { kind: 'notebook', config: nbConfig };
+      } catch (err) {
+        showToast(`Error creando notebook: ${err.message}`);
+        return;
+      }
+    } else {
+      created = {
+        id: `nb-${Date.now()}`,
+        name: nbName,
+        type: 'Notebook',
+        owner: activeEmail,
+        roleLabel: 'Owner',
+        relativeTime: 'just now',
+        favorite: false,
+        source: 'workspace',
+        preview: { kind: 'notebook', config: nbConfig }
+      };
+    }
+
+    folder.children.unshift(created);
+    folder.childrenCount = folder.children.length;
+    folder.loaded = true;
+    state.activeNav = 'workspace';
+    state.openFolderId = folder.id;
+    state.selectedFileId = created.id;
+    state.detailTab = 'overview';
+    root
+      .querySelectorAll('[data-nav-id]')
+      .forEach((b) => b.classList.toggle('is-active', b.dataset.navId === 'workspace'));
+    renderAll();
+    showToast(`Notebook abierto: ${created.name}`);
   }
 
   function getFolderCount(folder) {
@@ -217,7 +382,13 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     renderStage();
     try {
       const data = await workspaceApi.getFolderItems(folder.id);
-      folder.children = (data.items || []).map((c) => ({ ...c }));
+      folder.children = (data.items || []).map((c) => {
+        const item = { ...c };
+        if (String(item.name || '').toLowerCase().includes('.gbnb')) {
+          item.type = 'Notebook';
+        }
+        return item;
+      });
       folder.childrenCount = folder.children.length;
       folder.loaded = true;
     } catch (err) {
@@ -280,6 +451,56 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     Object.entries(counts).forEach(([id, count]) => {
       const el = root.querySelector(`[data-nav-count="${id}"]`);
       if (el) el.textContent = String(count);
+    });
+
+    renderFilterControls();
+  }
+
+  function renderFilterControls() {
+    if (!filtersEl) return;
+    const openFolder = getOpenFolder();
+    const showTypePills = Boolean(openFolder) || state.activeNav === 'documents' || state.activeNav === 'favorites';
+    const typeOptions =
+      state.activeNav === 'documents'
+        ? ['ALL', 'Excel', 'Word']
+        : ['ALL', 'Query', 'Script', 'Table', 'Excel', 'Word'];
+
+    const sortLabel =
+      state.sortMode === 'az' ? 'A → Z' : state.sortMode === 'za' ? 'Z → A' : 'Orden';
+
+    filtersEl.innerHTML = `
+      ${
+        showTypePills
+          ? `<div class="ws-filter-pills" data-type-filter-pills>
+               ${typeOptions
+                 .map(
+                   (t) => `
+                 <button type="button" class="ws-filter-pill ${state.typeFilter === t ? 'is-active' : ''}" data-filter-type="${t}">
+                   ${t === 'ALL' ? 'Todos' : t}
+                 </button>
+               `
+                 )
+                 .join('')}
+             </div>`
+          : ''
+      }
+      <button type="button" class="ws-sort-pill ${state.sortMode !== 'default' ? 'is-active' : ''}" data-sort-toggle title="Ordenar por nombre">
+        <span>${sortLabel}</span>
+      </button>
+    `;
+
+    filtersEl.querySelectorAll('[data-filter-type]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.typeFilter = btn.dataset.filterType;
+        renderFilterControls();
+        renderStage();
+      });
+    });
+
+    filtersEl.querySelector('[data-sort-toggle]')?.addEventListener('click', () => {
+      state.sortMode = state.sortMode === 'default' ? 'az' : state.sortMode === 'az' ? 'za' : 'default';
+      renderFilterControls();
+      renderStage();
     });
   }
 
@@ -424,9 +645,112 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     }
   }
 
+  async function handleRenameFolder(folder, rawName) {
+    const cleaned = String(rawName || '').trim();
+    if (!folder || !cleaned || cleaned === folder.name) {
+      renderBreadcrumbs();
+      return;
+    }
+    try {
+      if (isLive) {
+        const res = await workspaceApi.renameFolder(folder.id, cleaned);
+        folder.name = res.name;
+      } else {
+        folder.name = cleaned;
+      }
+      renderAll();
+      showToast(`Carpeta renombrada: ${folder.name}`);
+    } catch (err) {
+      showToast(`Error renombrando carpeta: ${err.message}`);
+      renderBreadcrumbs();
+    }
+  }
+
+  async function handleRenameFile(file, rawName) {
+    const cleaned = String(rawName || '').trim();
+    if (!file || !cleaned || cleaned === file.name) {
+      renderInspector();
+      return;
+    }
+    try {
+      if (isLive) {
+        const updated = await workspaceApi.renameFile(file.id, cleaned);
+        if (isNotebookFile(file)) updated.type = 'Notebook';
+        syncUpdatedFile(updated);
+      } else {
+        file.name = cleaned;
+      }
+      renderAll();
+      showToast(`Renombrado: ${cleaned}`);
+    } catch (err) {
+      showToast(`Error renombrando: ${err.message}`);
+      renderInspector();
+    }
+  }
+
+  function bindNativeTitleInput(inputEl, currentName, onCommit) {
+    if (!inputEl) return;
+    let committed = false;
+    const commit = (save) => {
+      if (committed) return;
+      committed = true;
+      const next = save ? inputEl.value.trim() : currentName;
+      if (!next || next === currentName) {
+        inputEl.value = currentName;
+        committed = false;
+        return;
+      }
+      onCommit(next);
+    };
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        inputEl.blur();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        inputEl.value = currentName;
+        committed = true;
+        inputEl.blur();
+        committed = false;
+      }
+    });
+    inputEl.addEventListener('blur', () => commit(true));
+  }
+
   function renderBreadcrumbs() {
     const openFolder = getOpenFolder();
+    const selectedFile = state.selectedFileId
+      ? getAllFilesWithFolder().find((f) => f.id === state.selectedFileId)
+      : null;
     const navMeta = leftNav.find((n) => n.id === state.activeNav);
+
+    if (selectedFile) {
+      const rootLabel =
+        state.activeNav === 'survey-lake'
+          ? 'Survey Lake'
+          : state.activeNav === 'documents'
+            ? 'Documentos'
+            : state.activeNav === 'favorites'
+              ? 'Favoritos'
+              : 'Workspace';
+      const parentName = openFolder?.name || selectedFile.parentFolderName;
+      breadcrumbsEl.innerHTML = `
+        <button type="button" class="ws-back-btn" data-close-detail title="Volver">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+          <span>${escapeHtml(parentName || rootLabel)}</span>
+        </button>
+        <span class="ws-crumb-sep">/</span>
+        <span class="ws-crumb-active">${escapeHtml(selectedFile.name)}</span>
+      `;
+      breadcrumbsEl.querySelector('[data-close-detail]')?.addEventListener('click', () => {
+        state.selectedFileId = null;
+        state.detailTab = 'overview';
+        renderAll();
+      });
+      return;
+    }
 
     if ((state.activeNav === 'workspace' || state.activeNav === 'survey-lake') && openFolder) {
       const rootLabel = state.activeNav === 'survey-lake' ? 'Survey Lake' : 'Workspace';
@@ -440,7 +764,11 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
           <span>${rootLabel}</span>
         </button>
         <span class="ws-crumb-sep">/</span>
-        <span class="ws-crumb-active">${escapeHtml(openFolder.name)}</span>
+        ${
+          canDeleteFolder
+            ? `<input type="text" class="ws-title-input ws-crumb-title-input" data-rename-folder-input value="${escapeHtml(openFolder.name)}" maxlength="80" title="${escapeHtml(openFolder.name)}" size="${Math.min(Math.max(openFolder.name.length + 1, 8), 36)}" aria-label="Nombre de carpeta" />`
+            : `<span class="ws-crumb-active">${escapeHtml(openFolder.name)}</span>`
+        }
         <span class="ws-crumb-count">${getFolderCount(openFolder)} ${itemUnit}</span>
         ${
           canDeleteFolder
@@ -459,6 +787,13 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       breadcrumbsEl.querySelector('[data-delete-open-folder]')?.addEventListener('click', () => {
         handleRemoveItem(openFolder.id, 'folder');
       });
+      if (canDeleteFolder) {
+        bindNativeTitleInput(
+          breadcrumbsEl.querySelector('[data-rename-folder-input]'),
+          openFolder.name,
+          (val) => handleRenameFolder(openFolder, val)
+        );
+      }
     } else {
       const countText =
         state.activeNav === 'workspace'
@@ -474,169 +809,155 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
   }
 
   function renderStudioCard() {
+    if (!studioCardEl) return;
+
+    // Botón "Crear ▾" estilo Databricks: solo aparece cuando estamos en Workspace
+    if (state.activeNav !== 'workspace') {
+      studioCardEl.innerHTML = '';
+      return;
+    }
+
     const openFolder = getOpenFolder();
+    const inWorkspaceFolder = Boolean(openFolder && !isLakeFolder(openFolder));
 
-    // Si estamos en la sección Survey Lake: mostrar estado del lake conectado
-    if (state.activeNav === 'survey-lake') {
-      const lakeFolders = getLakeFolders();
-      const surveyCount = lakeFolders.filter((f) => f.source === 'lake').length;
-      const totalTables =
-        lakeStatus?.totalTables ??
-        lakeFolders
-          .filter((f) => f.source === 'lake')
-          .reduce((acc, f) => acc + getFolderCount(f), 0);
-
-      studioCardEl.innerHTML = `
-        <h2 class="ws-create-title">Data Lake Conectado</h2>
-        <div class="ws-lake-card-meta">
-          <div class="ws-lake-path" title="${escapeHtml(lakeStatus?.lakeRoot || 'C:\\datos\\lake')}">
-            ${escapeHtml(lakeStatus?.lakeRoot || 'C:\\datos\\lake')}
-          </div>
-          <div class="ws-lake-stats-row">
-            <span><strong>${surveyCount}</strong> encuesta(s)</span>
-            <span><strong>${totalTables}</strong> tablas</span>
-          </div>
-        </div>
-      `;
-      return;
-    }
-
-    // Si estamos en raíz de Workspace (sin carpeta abierta) o en carpeta no-workspace: crear Carpeta en Workspace
-    if (!openFolder || isLakeFolder(openFolder)) {
-      const cfg = studio.rootCreate;
-      studioCardEl.innerHTML = `
-        <h2 class="ws-create-title">${cfg.cardTitle}</h2>
-        <form class="ws-create-form" data-create-folder-form>
-          <input
-            type="text"
-            name="folderName"
-            class="ws-create-input"
-            placeholder="${cfg.placeholder}"
-            autocomplete="off"
-          />
-          <button type="submit" class="ws-btn-coral-full">+ ${cfg.ctaLabel}</button>
-        </form>
-      `;
-
-      studioCardEl.querySelector('[data-create-folder-form]').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const input = studioCardEl.querySelector('input[name="folderName"]');
-        const name = String(input.value || '').trim() || cfg.defaultName;
-        const submitBtn = studioCardEl.querySelector('button[type="submit"]');
-        if (submitBtn) submitBtn.disabled = true;
-
-        try {
-          let newFolder;
-          if (isLive) {
-            newFolder = await workspaceApi.createFolder({ name, owner: activeEmail });
-          } else {
-            newFolder = {
-              id: `folder-${Date.now()}`,
-              name,
-              type: 'Folder',
-              owner: activeEmail,
-              roleLabel: 'Owner',
-              relativeTime: 'just now',
-              favorite: false,
-              description: `Carpeta de proyecto "${name}" en GeoBots Survey Lake.`,
-              children: []
-            };
-          }
-          state.folders.unshift(newFolder);
-          state.activeNav = 'workspace';
-          state.openFolderId = newFolder.id;
-          input.value = '';
-          renderAll();
-          showToast(`Carpeta creada y abierta: ${newFolder.name}`);
-        } catch (err) {
-          showToast(`Error creando carpeta: ${err.message}`);
-        } finally {
-          if (submitBtn) submitBtn.disabled = false;
-        }
-      });
-      return;
-    }
-
-    // Si estamos DENTRO de una carpeta: crear Query, Script, Tabla, Excel o Word dentro de ella
-    const activeTab =
-      studio.folderCreateTabs.find((t) => t.id === state.createType) || studio.folderCreateTabs[0];
-
-    studioCardEl.innerHTML = `
-      <div class="ws-create-head-inline">
-        <h2 class="ws-create-title">Agregar a ${openFolder.name}</h2>
-      </div>
-      <div class="ws-type-pills" data-create-type-pills>
+    const menuItemsHtml = inWorkspaceFolder
+      ? `
+        <button type="button" class="ws-top-create-item ws-create-item-primary" data-hdr-create="Notebook">
+          <span class="ws-create-ico">${getMiniIcon('Notebook')}</span>
+          <span>Notebook</span>
+        </button>
+        <button type="button" class="ws-top-create-item" data-hdr-create="Folder">
+          <span class="ws-create-ico">${getMiniIcon('Folder')}</span>
+          <span>Carpeta</span>
+        </button>
+        <div class="ws-menu-sep"></div>
         ${studio.folderCreateTabs
           .map(
             (t) => `
-          <button type="button" class="ws-type-pill-btn ${t.id === state.createType ? 'is-active' : ''}" data-create-type="${t.id}">
-            ${t.label}
+          <button type="button" class="ws-top-create-item" data-hdr-create="${t.id}" data-default-name="${t.defaultName}">
+            <span class="ws-create-ico">${getMiniIcon(t.id)}</span>
+            <span>${t.label}</span>
           </button>
         `
           )
           .join('')}
+      `
+      : `
+        <button type="button" class="ws-top-create-item ws-create-item-primary" data-hdr-create="Notebook">
+          <span class="ws-create-ico">${getMiniIcon('Notebook')}</span>
+          <span>Notebook</span>
+        </button>
+        <button type="button" class="ws-top-create-item" data-hdr-create="Folder">
+          <span class="ws-create-ico">${getMiniIcon('Folder')}</span>
+          <span>Carpeta</span>
+        </button>
+      `;
+
+    studioCardEl.innerHTML = `
+      <div class="ws-top-create-wrap" data-ws-hdr-create-wrap>
+        <button type="button" class="ws-hdr-create-btn" data-ws-hdr-create-trigger>
+          <span>Crear</span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
+        <div class="ws-top-create-menu" data-ws-hdr-create-menu>
+          ${menuItemsHtml}
+        </div>
       </div>
-      <form class="ws-create-form" data-create-file-form>
-        <input
-          type="text"
-          name="fileName"
-          class="ws-create-input"
-          placeholder="${activeTab.placeholder}"
-          autocomplete="off"
-        />
-        <button type="submit" class="ws-btn-coral-full">+ Crear ${activeTab.label}</button>
-      </form>
     `;
 
-    studioCardEl.querySelector('[data-create-type-pills]').addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-create-type]');
-      if (!btn) return;
-      state.createType = btn.dataset.createType;
-      renderStudioCard();
+    const wrap = studioCardEl.querySelector('[data-ws-hdr-create-wrap]');
+    studioCardEl.querySelector('[data-ws-hdr-create-trigger]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !wrap?.classList.contains('is-open');
+      wrap?.classList.toggle('is-open', willOpen);
+      if (willOpen) {
+        document.addEventListener('click', () => wrap?.classList.remove('is-open'), { once: true });
+      }
     });
 
-    studioCardEl.querySelector('[data-create-file-form]').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const input = studioCardEl.querySelector('input[name="fileName"]');
-      const name = String(input.value || '').trim() || activeTab.defaultName;
-      const submitBtn = studioCardEl.querySelector('button[type="submit"]');
-      if (submitBtn) submitBtn.disabled = true;
+    studioCardEl.querySelectorAll('[data-hdr-create]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const kind = btn.dataset.hdrCreate;
+        wrap?.classList.remove('is-open');
 
-      try {
-        let newFile;
-        if (isLive) {
-          newFile = await workspaceApi.createFile(openFolder.id, {
-            name,
-            type: activeTab.id,
-            owner: activeEmail
-          });
-        } else {
-          newFile = {
-            id: `file-${Date.now()}`,
-            name,
-            type: activeTab.id,
-            owner: activeEmail,
-            roleLabel: 'Owner',
-            relativeTime: 'just now',
-            favorite: false,
-            preview: buildDefaultPreview(activeTab.id, name)
-          };
+        if (kind === 'Notebook') {
+          await createVisualNotebook({ targetFolder: inWorkspaceFolder ? openFolder : null });
+          return;
         }
-        openFolder.children.unshift(newFile);
-        openFolder.childrenCount = openFolder.children.length;
-        if (state.navCounts && ['Excel', 'Word'].includes(newFile.type)) {
-          state.navCounts.documents = (state.navCounts.documents || 0) + 1;
+
+        if (kind === 'Folder') {
+          const name = 'Carpeta';
+          try {
+            let newFolder;
+            if (isLive) {
+              newFolder = await workspaceApi.createFolder({ name, owner: activeEmail });
+            } else {
+              newFolder = {
+                id: `folder-${Date.now()}`,
+                name,
+                type: 'Folder',
+                owner: activeEmail,
+                roleLabel: 'Owner',
+                relativeTime: 'just now',
+                favorite: false,
+                source: 'workspace',
+                loaded: true,
+                childrenCount: 0,
+                description: `Carpeta de proyecto "${name}" en GeoBots Survey Lake.`,
+                children: []
+              };
+            }
+            state.folders.unshift(newFolder);
+            state.activeNav = 'workspace';
+            state.openFolderId = newFolder.id;
+            renderAll();
+            showToast(`Carpeta creada: ${newFolder.name}`);
+          } catch (err) {
+            showToast(`Error creando carpeta: ${err.message}`);
+          }
+          return;
         }
-        invalidateLazyViews();
-        state.selectedFileId = newFile.id;
-        input.value = '';
-        renderAll();
-        showToast(`Archivo creado en ${openFolder.name}: ${newFile.name}`);
-      } catch (err) {
-        showToast(`Error creando archivo: ${err.message}`);
-      } finally {
-        if (submitBtn) submitBtn.disabled = false;
-      }
+
+        if (inWorkspaceFolder) {
+          const defaultName = btn.dataset.defaultName || `nuevo_${kind.toLowerCase()}`;
+          try {
+            let newFile;
+            if (isLive) {
+              newFile = await workspaceApi.createFile(openFolder.id, {
+                name: defaultName,
+                type: kind,
+                owner: activeEmail
+              });
+            } else {
+              newFile = {
+                id: `file-${Date.now()}`,
+                name: defaultName,
+                type: kind,
+                owner: activeEmail,
+                roleLabel: 'Owner',
+                relativeTime: 'just now',
+                favorite: false,
+                source: 'workspace',
+                preview: buildDefaultPreview(kind, defaultName)
+              };
+            }
+            openFolder.children.unshift(newFile);
+            openFolder.childrenCount = openFolder.children.length;
+            if (state.navCounts && ['Excel', 'Word'].includes(newFile.type)) {
+              state.navCounts.documents = (state.navCounts.documents || 0) + 1;
+            }
+            invalidateLazyViews();
+            state.selectedFileId = newFile.id;
+            state.detailTab = 'overview';
+            renderAll();
+            showToast(`Archivo creado en ${openFolder.name}: ${newFile.name}`);
+          } catch (err) {
+            showToast(`Error creando archivo: ${err.message}`);
+          }
+        }
+      });
     });
   }
 
@@ -678,13 +999,24 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
           ];
     }
 
-    if (!q) return items;
-    return items.filter(
-      (it) =>
-        it.name.toLowerCase().includes(q) ||
-        it.type.toLowerCase().includes(q) ||
-        (it.parentFolderName || '').toLowerCase().includes(q)
-    );
+    let result = items;
+    if (state.typeFilter !== 'ALL') {
+      result = result.filter((it) => it.type === state.typeFilter);
+    }
+    if (q) {
+      result = result.filter(
+        (it) =>
+          it.name.toLowerCase().includes(q) ||
+          it.type.toLowerCase().includes(q) ||
+          (it.parentFolderName || '').toLowerCase().includes(q)
+      );
+    }
+    if (state.sortMode === 'az') {
+      result = [...result].sort((a, b) => a.name.localeCompare(b.name));
+    } else if (state.sortMode === 'za') {
+      result = [...result].sort((a, b) => b.name.localeCompare(a.name));
+    }
+    return result;
   }
 
   function renderStage() {
@@ -785,7 +1117,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
 
     const guideHtml = showGuide
       ? `
-      <article class="ws-card ws-card-tutorial" data-tutorial-card>
+      <article class="ws-card ws-card-tutorial ws-card-enter" style="--stagger-idx: 0" data-tutorial-card>
         <div class="ws-card-thumb ws-thumb-tutorial">
           <button type="button" class="ws-card-dismiss" data-dismiss-tutorial aria-label="Ocultar guía">&times;</button>
           ${getGeoBotGuideSvg()}
@@ -809,17 +1141,19 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       items.length === 0
         ? `<div class="ws-empty-grid">${emptyGridMessage}</div>`
         : items
-            .map((item) => {
+            .map((item, idx) => {
               const isFolder = item.type === 'Folder';
               const itemKind = isFolder ? 'folder' : 'file';
               const removable = isRemovableItem(item);
+              const staggerIndex = showGuide ? idx + 1 : idx;
               const subText = isFolder
                 ? `${getFolderCount(item)} ${isLakeFolder(item) ? 'tablas' : 'elementos'} · ${item.relativeTime}`
                 : `${item.parentFolderName || 'Survey Lake'} · ${item.relativeTime}`;
 
               return `
         <article
-          class="ws-card ${item.id === state.selectedFileId ? 'is-selected' : ''} ${isFolder ? 'is-folder-card' : ''}"
+          class="ws-card ws-card-enter ${item.id === state.selectedFileId ? 'is-selected' : ''} ${isFolder ? 'is-folder-card' : ''}"
+          style="--stagger-idx: ${staggerIndex}"
           data-item-id="${item.id}"
           data-item-kind="${itemKind}"
         >
@@ -834,7 +1168,10 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
             <button type="button" class="ws-card-star ${item.favorite ? 'is-fav' : ''}" data-fav-id="${item.id}" title="Favorito" aria-label="Favorito">
               ${item.favorite ? '★' : '☆'}
             </button>
-            <span class="ws-card-kind-tag">${item.type}</span>
+            <span class="ws-card-kind-tag">
+              <span class="ws-dot-ind dot-${item.type.toLowerCase()}"></span>
+              <span>${item.type}</span>
+            </span>
             ${getLargeCardSvg(item.type)}
           </div>
           <div class="ws-card-meta">
@@ -894,6 +1231,17 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       const data = await workspaceApi.getFilePreview(file.id);
       file.preview = data.preview;
       file.previewLoaded = true;
+      if (isNotebookFile(file)) {
+        file.type = 'Notebook';
+        const rawCode = file.preview?.code;
+        if (typeof rawCode === 'string') {
+          try {
+            file.preview = { kind: 'notebook', config: JSON.parse(rawCode) };
+          } catch {
+            // keep original preview
+          }
+        }
+      }
     } catch (err) {
       file.preview = {
         kind: 'document',
@@ -958,25 +1306,34 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     }
   }
 
-  function renderTableHtml(columns = [], rows = [], maxCols = 8) {
+  function renderTableHtml(columns = [], rows = [], maxCols = 8, { showRowNumbers = false, fullRows = false } = {}) {
     const shownCols = columns.slice(0, maxCols);
     const hiddenCols = Math.max(0, columns.length - shownCols.length);
+    const visibleRows = fullRows ? rows : rows.slice(0, 50);
     return `
       <div class="ws-mini-table-wrap">
-        <table class="ws-mini-table">
+        <table class="ws-mini-table ${showRowNumbers ? 'has-row-nums' : ''}">
           <thead>
             <tr>
+              ${showRowNumbers ? '<th class="ws-row-num-col">#</th>' : ''}
               ${shownCols.map((c) => `<th>${escapeHtml(String(c))}</th>`).join('')}
               ${hiddenCols > 0 ? `<th>+${hiddenCols} cols</th>` : ''}
             </tr>
           </thead>
           <tbody>
-            ${rows
-              .slice(0, 20)
+            ${visibleRows
               .map(
-                (r) =>
-                  `<tr>${shownCols
-                    .map((_, idx) => `<td>${escapeHtml(String(r[idx] ?? ''))}</td>`)
+                (r, rowIdx) =>
+                  `<tr>${
+                    showRowNumbers ? `<td class="ws-row-num-col">${rowIdx + 1}</td>` : ''
+                  }${shownCols
+                    .map((_, idx) => {
+                      const val = r[idx];
+                      if (val === null || val === undefined || val === '') {
+                        return `<td><span class="ws-null-pill">null</span></td>`;
+                      }
+                      return `<td>${escapeHtml(String(val))}</td>`;
+                    })
                     .join('')}${hiddenCols > 0 ? `<td class="ws-list-muted">…</td>` : ''}</tr>`
               )
               .join('')}
@@ -989,12 +1346,14 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
   function renderInspector() {
     const file = getAllFilesWithFolder().find((f) => f.id === state.selectedFileId);
     if (!file) {
+      canvasWrapEl?.classList.remove('is-detail-open');
       inspectorEl.classList.remove('is-open');
       inspectorEl.setAttribute('aria-hidden', 'true');
       inspectorEl.innerHTML = '';
       return;
     }
 
+    canvasWrapEl?.classList.add('is-detail-open');
     inspectorEl.classList.add('is-open');
     inspectorEl.setAttribute('aria-hidden', 'false');
 
@@ -1004,16 +1363,92 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     const tableSchema = state.tableSchemas.get(file.id);
     const livePreview = state.livePreviews.get(file.id);
     const isLoadingPreview = state.loadingPreviewIds.has(file.id);
-    let bodyHtml = '';
+    const isNotebook = isNotebookFile(file);
+    const overviewLabel = isNotebook
+      ? 'Notebook'
+      : p?.kind === 'query'
+        ? 'Editor y Resultados'
+        : p?.kind === 'table'
+          ? 'Datos y Esquema'
+          : 'Vista Previa';
 
-    if (isLoadingPreview && !p) {
-      bodyHtml = `
-        <div class="ws-skeleton-line"></div>
-        <div class="ws-skeleton-line"></div>
-        <div class="ws-skeleton-line is-short"></div>
-      `;
-    } else if (p?.kind === 'query') {
+    const isTable = !isNotebook && p?.kind === 'table';
+    const hasLakeSample = Boolean(isTable && file.lakeRef);
+    const isTableView = isTable && (state.detailTab === 'overview' || state.detailTab === 'sample');
+    const showLive = Boolean(livePreview && !livePreview.error);
+    const showSchema = Boolean(tableSchema && !tableSchema.error);
+    const isSampleTab = hasLakeSample && state.detailTab === 'sample';
+
+    const activeTableCols = isSampleTab
+      ? showLive
+        ? livePreview.columns
+        : p?.columns || []
+      : showSchema
+        ? tableSchema.columns
+        : p?.columns || [];
+    const activeTableRows = isSampleTab
+      ? showLive
+        ? livePreview.rows
+        : p?.rows || []
+      : showSchema
+        ? tableSchema.rows
+        : p?.rows || [];
+
+    inspectorEl.classList.toggle('is-single-scroll', isTableView);
+
+    let bodyHtml = '';
+    let topPrimaryActionsHtml = '';
+    let createMenuItemsHtml = '';
+
+    if (isTable && file.lakeRef) {
+      topPrimaryActionsHtml += `<button type="button" class="ws-btn-primary-sm" data-open-in-notebook>▶ Consultar en Notebook</button>`;
+    } else if (!isNotebook && p?.kind === 'query' && isLive) {
       const isSql = file.type === 'Query';
+      const canEdit = isWorkspaceFile;
+      topPrimaryActionsHtml += `<button type="button" class="ws-btn-primary-sm" data-ws-run-file>▶ ${isSql ? 'Ejecutar SQL' : 'Ejecutar Script'}</button>`;
+      if (canEdit) {
+        topPrimaryActionsHtml += `<button type="button" class="ws-btn-secondary-sm" data-ws-save-file>Guardar</button>`;
+      }
+      if (runResult?.kind === 'query' && runResult.result) {
+        createMenuItemsHtml += `
+          <button type="button" class="ws-top-create-item" data-export-kind="Table">Guardar Tabla</button>
+          <button type="button" class="ws-top-create-item" data-export-kind="Excel">Exportar Excel (.xlsx)</button>
+          <button type="button" class="ws-top-create-item" data-export-kind="Word">Exportar Word (.docx)</button>
+        `;
+      }
+    }
+
+    if (state.detailTab === 'details') {
+      bodyHtml = `
+        <div class="ws-detail-card">
+          <h3 class="ws-detail-section-title">Metadatos del recurso</h3>
+          <div class="ws-detail-meta-grid">
+            <div class="ws-meta-cell"><span>Nombre</span><strong>${escapeHtml(file.name)}</strong></div>
+            <div class="ws-meta-cell"><span>Tipo</span><strong>${escapeHtml(file.type)}</strong></div>
+            <div class="ws-meta-cell"><span>Carpeta</span><strong>${escapeHtml(file.parentFolderName || 'Workspace')}</strong></div>
+            <div class="ws-meta-cell"><span>Owner</span><strong>${escapeHtml(file.owner)}</strong></div>
+            <div class="ws-meta-cell"><span>Actualizado</span><strong>${escapeHtml(file.relativeTime)}</strong></div>
+            ${
+              file.lakeRef
+                ? `<div class="ws-meta-cell"><span>Vista DuckDB</span><strong>${escapeHtml(file.lakeRef.viewName)}</strong></div>
+                   <div class="ws-meta-cell"><span>Particiones</span><strong>${file.lakeRef.partitions}</strong></div>
+                   <div class="ws-meta-cell"><span>Registros</span><strong>${Number(file.lakeRef.totalRows || 0).toLocaleString()}</strong></div>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    } else if (isLoadingPreview && !p) {
+      bodyHtml = `
+        <div class="ws-detail-card">
+          <div class="ws-skeleton-line"></div>
+          <div class="ws-skeleton-line"></div>
+          <div class="ws-skeleton-line is-short"></div>
+        </div>
+      `;
+    } else if (isNotebook) {
+      bodyHtml = `<div data-notebook-mount></div>`;
+    } else if (p?.kind === 'query') {
       const canEdit = isLive && isWorkspaceFile;
       let runOutputHtml = '';
 
@@ -1022,24 +1457,19 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       } else if (runResult?.kind === 'query' && runResult.result) {
         const res = runResult.result;
         runOutputHtml = `
-          <div class="ws-run-result">
+          <div class="ws-detail-card ws-run-result">
             <div class="ws-insp-meta-row">
-              <span class="ws-pill-type type-query">Resultado</span>
+              <span class="ws-pill-type type-query">Resultado de la consulta</span>
               <span class="ws-insp-subtle">${res.row_count} filas · ${res.elapsed_ms} ms</span>
             </div>
-            ${renderTableHtml(res.columns, res.rows, 6)}
-            <div class="ws-export-row">
-              <button type="button" class="ws-btn-mini" data-export-kind="Table">Guardar Tabla</button>
-              <button type="button" class="ws-btn-mini" data-export-kind="Excel">Exportar Excel</button>
-              <button type="button" class="ws-btn-mini" data-export-kind="Word">Exportar Word</button>
-            </div>
+            ${renderTableHtml(res.columns, res.rows, 20, { showRowNumbers: true })}
           </div>
         `;
       } else if (runResult?.kind === 'script' && runResult.result) {
         const res = runResult.result;
         const outText = [res.stdout, res.stderr].filter(Boolean).join('\n') || '(Sin salida)';
         runOutputHtml = `
-          <div class="ws-run-result">
+          <div class="ws-detail-card ws-run-result">
             <div class="ws-insp-meta-row">
               <span class="ws-pill-type ${res.returncode === 0 ? 'type-query' : 'type-document'}">
                 Exit ${res.returncode}
@@ -1052,139 +1482,273 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       }
 
       bodyHtml = `
-        <div class="ws-insp-meta-row">
-          <span class="ws-pill-type type-${file.type.toLowerCase()}">${p.language || file.type}</span>
-          <span class="ws-insp-subtle">${escapeHtml(p.rowsReturned || '')}</span>
+        <div class="ws-detail-card">
+          <div class="ws-insp-meta-row">
+            <span class="ws-pill-type type-${file.type.toLowerCase()}">${p.language || file.type}</span>
+            <span class="ws-insp-subtle">${escapeHtml(p.rowsReturned || '')}</span>
+          </div>
+          ${
+            canEdit
+              ? `<textarea class="ws-code-editor ws-code-editor-wide" data-ws-code-editor rows="10" spellcheck="false">${escapeHtml(p.code || '')}</textarea>`
+              : `<pre class="ws-code-block"><code>${escapeHtml(p.code || '')}</code></pre>`
+          }
         </div>
-        ${
-          canEdit
-            ? `<textarea class="ws-code-editor" data-ws-code-editor rows="9" spellcheck="false">${escapeHtml(p.code || '')}</textarea>`
-            : `<pre class="ws-code-block"><code>${escapeHtml(p.code || '')}</code></pre>`
-        }
-        ${
-          isLive
-            ? `<div class="ws-insp-actions">
-                 <button type="button" class="ws-btn-primary-sm" data-ws-run-file>
-                   ▶ ${isSql ? 'Ejecutar SQL' : 'Ejecutar Script'}
-                 </button>
-                 ${
-                   canEdit
-                     ? `<button type="button" class="ws-btn-secondary-sm" data-ws-save-file>Guardar</button>`
-                     : ''
-                 }
-               </div>`
-            : ''
-        }
         ${runOutputHtml}
       `;
     } else if (p?.kind === 'table') {
-      const showLive = livePreview && !livePreview.error;
-      const showSchema = !showLive && tableSchema && !tableSchema.error;
-      const activeCols = showLive
-        ? livePreview.columns
-        : showSchema
-          ? tableSchema.columns
-          : p.columns || [];
-      const activeRows = showLive
-        ? livePreview.rows
-        : showSchema
-          ? tableSchema.rows
-          : p.rows || [];
+      const toolbarStatusHtml = isLoadingPreview
+        ? `<span class="ws-insp-subtle">Cargando ${isSampleTab ? 'muestra en DuckDB...' : 'esquema del catálogo...'}</span>`
+        : isSampleTab
+          ? showLive
+            ? `<span class="ws-pill-type type-query">Muestra DuckDB</span>
+               <span class="ws-insp-subtle">${escapeHtml(livePreview.partition)} · ${livePreview.elapsed_ms} ms</span>`
+            : livePreview?.error
+              ? `<span class="ws-run-error">${escapeHtml(livePreview.error)}</span>`
+              : `<span class="ws-pill-type type-query">Muestra</span>`
+          : showSchema
+            ? `<span class="ws-pill-type type-table">Esquema (Catálogo)</span>
+               <span class="ws-insp-subtle">${tableSchema.columns_count} columnas · sin cómputo</span>`
+            : `<span class="ws-pill-type type-table">Esquema</span>`;
 
       bodyHtml = `
-        ${
-          file.lakeRef
-            ? `<div class="ws-stat-chips">
-                 <span class="ws-stat-chip">Vista: ${escapeHtml(file.lakeRef.viewName)}</span>
-                 <span class="ws-stat-chip">${file.lakeRef.columnsCount ?? tableSchema?.columns_count ?? '—'} cols</span>
-                 <span class="ws-stat-chip">${file.lakeRef.partitions} particiones</span>
-                 <span class="ws-stat-chip">${Number(file.lakeRef.totalRows || 0).toLocaleString()} filas</span>
-               </div>`
-            : ''
-        }
-        ${
-          isLoadingPreview
-            ? `<div class="ws-insp-subtle">Cargando ${livePreview === undefined && tableSchema ? 'muestra en DuckDB...' : 'metadata del catálogo...'}</div>`
-            : showLive
-              ? `<div class="ws-insp-meta-row">
-                   <span class="ws-pill-type type-query">Muestra DuckDB</span>
-                   <span class="ws-insp-subtle">${escapeHtml(livePreview.partition)} · ${livePreview.elapsed_ms} ms</span>
-                 </div>`
-              : showSchema
-                ? `<div class="ws-insp-meta-row">
-                     <span class="ws-pill-type type-table">Esquema (Catálogo)</span>
-                     <span class="ws-insp-subtle">${tableSchema.columns_count} columnas · sin cómputo</span>
+        <div class="ws-detail-card ws-detail-table-card">
+          <div class="ws-sample-toolbar">
+            <div class="ws-sample-toolbar-left">
+              ${toolbarStatusHtml}
+            </div>
+            ${
+              file.lakeRef
+                ? `<div class="ws-stat-chips">
+                     <span class="ws-stat-chip">${escapeHtml(file.lakeRef.viewName)}</span>
+                     <span class="ws-stat-chip">${file.lakeRef.columnsCount ?? tableSchema?.columns_count ?? '—'} cols</span>
+                     <span class="ws-stat-chip">${file.lakeRef.partitions} part.</span>
+                     <span class="ws-stat-chip">${Number(file.lakeRef.totalRows || 0).toLocaleString()} filas</span>
                    </div>`
-                : livePreview?.error
-                  ? `<div class="ws-run-error">${escapeHtml(livePreview.error)}</div>`
-                  : ''
-        }
-        ${renderTableHtml(activeCols, activeRows, 6)}
-        ${
-          isLive && activeCols.length > 0
-            ? `<div class="ws-export-row">
-                 ${
-                   file.lakeRef && !showLive
-                     ? `<button type="button" class="ws-btn-primary-sm" data-run-lake-preview>▶ Ver muestra (DuckDB)</button>`
-                     : ''
-                 }
-                 ${
-                   file.lakeRef
-                     ? `<button type="button" class="ws-btn-mini" data-create-query-from-table>+ Crear Query SQL</button>`
-                     : ''
-                 }
-                 <button type="button" class="ws-btn-mini" data-export-kind="Excel">Exportar Excel</button>
-                 <button type="button" class="ws-btn-mini" data-export-kind="Word">Exportar Word</button>
-               </div>`
-            : ''
-        }
+                : ''
+            }
+          </div>
+          ${renderTableHtml(activeTableCols, activeTableRows, 30, { showRowNumbers: true, fullRows: true })}
+        </div>
       `;
     } else {
       bodyHtml = `
-        <div class="ws-doc-card">
-          <div class="ws-doc-lineage">${escapeHtml(p?.sourceQuery || file.parentFolderName)}</div>
-          <h4>${escapeHtml(p?.docTitle || file.name)}</h4>
-          <p>${escapeHtml(p?.excerpt || 'Documento del Survey Lake listo para exportar.')}</p>
+        <div class="ws-detail-card">
+          <div class="ws-doc-card ws-doc-card-wide">
+            <div class="ws-doc-lineage">${escapeHtml(p?.sourceQuery || file.parentFolderName)}</div>
+            <h4>${escapeHtml(p?.docTitle || file.name)}</h4>
+            <p>${escapeHtml(p?.excerpt || 'Documento del Survey Lake listo para exportar.')}</p>
+          </div>
         </div>
       `;
     }
 
-    const fileActionsHtml =
-      isRemovableItem(file)
-        ? `<div class="ws-insp-file-footer">
-             ${
-               isLive && file.downloadUrl
-                 ? `<a class="ws-btn-secondary-sm" href="${file.downloadUrl}" download>⬇ Descargar</a>`
-                 : ''
-             }
-             <button type="button" class="ws-btn-danger-sm" data-ws-delete-file>${getTrashSvg()} Eliminar</button>
-           </div>`
-        : '';
+    const createDropdownHtml = createMenuItemsHtml
+      ? `
+        <div class="ws-top-create-wrap" data-top-create-wrap>
+          <button type="button" class="ws-btn-primary-sm ws-top-create-btn" data-top-create-trigger>
+            <span>Crear</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+          <div class="ws-top-create-menu" data-top-create-menu>
+            ${createMenuItemsHtml}
+          </div>
+        </div>
+      `
+      : '';
 
-    inspectorEl.innerHTML = `
-      <div class="ws-insp-header">
-        <div class="ws-insp-title-wrap">
-          <span class="ws-list-badge-ico type-${file.type.toLowerCase()}">${getMiniIcon(file.type)}</span>
-          <h3 class="ws-insp-title" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</h3>
-        </div>
-        <button type="button" class="ws-insp-close" data-ws-close-insp aria-label="Cerrar inspector">&times;</button>
-      </div>
-      <div class="ws-insp-body">
-        ${bodyHtml}
-        ${fileActionsHtml}
-        <div class="ws-insp-details">
-          <div><span>Carpeta</span><strong>${escapeHtml(file.parentFolderName)}</strong></div>
-          <div><span>Tipo</span><strong>${escapeHtml(file.type)}</strong></div>
-          <div><span>Owner</span><strong>${escapeHtml(file.owner)}</strong></div>
-          <div><span>Actualizado</span><strong>${escapeHtml(file.relativeTime)}</strong></div>
-        </div>
+    const headerActionsHtml = `
+      <div class="ws-detail-header-actions">
+        ${topPrimaryActionsHtml}
+        ${createDropdownHtml}
+        ${
+          isLive && file.downloadUrl
+            ? `<a class="ws-btn-secondary-sm" href="${file.downloadUrl}" download>⬇ Descargar</a>`
+            : ''
+        }
+        ${
+          isRemovableItem(file)
+            ? `<button type="button" class="ws-btn-danger-sm" data-ws-delete-file>${getTrashSvg()} Eliminar</button>`
+            : ''
+        }
       </div>
     `;
 
-    inspectorEl.querySelector('[data-ws-close-insp]')?.addEventListener('click', () => {
-      state.selectedFileId = null;
-      renderStage();
+    inspectorEl.innerHTML = `
+      <div class="ws-detail-header">
+        <div class="ws-detail-title-row">
+          <div class="ws-detail-identity">
+            <span class="ws-detail-ico type-${file.type.toLowerCase()}">${getMiniIcon(file.type)}</span>
+            ${
+              isRemovableItem(file)
+                ? `<input type="text" class="ws-title-input ws-detail-title-input" data-rename-file-input value="${escapeHtml(file.name)}" maxlength="80" title="${escapeHtml(file.name)}" size="${Math.min(Math.max(file.name.length + 1, 10), 42)}" aria-label="Nombre del archivo" />`
+                : `<h2 class="ws-detail-title" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</h2>`
+            }
+            <button type="button" class="ws-detail-star ${file.favorite ? 'is-fav' : ''}" data-ws-detail-fav title="Marcar favorito" aria-label="Favorito">
+              ${file.favorite ? '★' : '☆'}
+            </button>
+            <span class="ws-pill-type type-${file.type.toLowerCase()}">${file.type}</span>
+          </div>
+          ${headerActionsHtml}
+        </div>
+
+        <div class="ws-detail-tabs" role="tablist">
+          <button type="button" class="ws-detail-tab ${state.detailTab === 'overview' ? 'is-active' : ''}" data-detail-tab="overview">
+            ${hasLakeSample ? 'Esquema' : isTable ? 'Datos' : overviewLabel}
+          </button>
+          ${
+            hasLakeSample
+              ? `<button type="button" class="ws-detail-tab ${state.detailTab === 'sample' ? 'is-active' : ''}" data-detail-tab="sample">
+                   Muestra
+                 </button>`
+              : ''
+          }
+          <button type="button" class="ws-detail-tab ${state.detailTab === 'details' ? 'is-active' : ''}" data-detail-tab="details">
+            Detalles
+          </button>
+        </div>
+      </div>
+
+      <div class="ws-detail-body">
+        ${bodyHtml}
+      </div>
+    `;
+
+    inspectorEl.querySelectorAll('[data-detail-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.detailTab = btn.dataset.detailTab;
+        if (state.detailTab === 'sample' && isLive && file.lakeRef && !state.livePreviews.has(file.id)) {
+          loadLakePreviewOnDemand(file);
+        } else {
+          renderInspector();
+        }
+      });
+    });
+
+    if (isRemovableItem(file)) {
+      bindNativeTitleInput(
+        inspectorEl.querySelector('[data-rename-file-input]'),
+        file.name,
+        (val) => handleRenameFile(file, val)
+      );
+    }
+
+    const topCreateWrap = inspectorEl.querySelector('[data-top-create-wrap]');
+    inspectorEl.querySelector('[data-top-create-trigger]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !topCreateWrap?.classList.contains('is-open');
+      topCreateWrap?.classList.toggle('is-open', willOpen);
+      if (willOpen) {
+        document.addEventListener(
+          'click',
+          () => topCreateWrap?.classList.remove('is-open'),
+          { once: true }
+        );
+      }
+    });
+
+    inspectorEl.querySelector('[data-ws-detail-fav]')?.addEventListener('click', async () => {
+      const nextFav = !file.favorite;
+      for (const f of state.folders) {
+        const child = f.children.find((c) => c.id === file.id);
+        if (child) child.favorite = nextFav;
+      }
+      if (isLive) {
+        try {
+          await workspaceApi.toggleFavorite(file.id);
+        } catch {
+          // ignore
+        }
+      }
+      updateNavCounts();
       renderInspector();
+    });
+
+    // Mount Visual Query Notebook if this file is a Notebook
+    if (isNotebook && state.detailTab === 'overview') {
+      const nbMount = inspectorEl.querySelector('[data-notebook-mount]');
+      if (nbMount) {
+        const mountNotebook = async () => {
+          await ensureAllLakeFoldersLoaded();
+          if (!document.body.contains(nbMount)) return;
+          const rawConfig = file.preview?.config || file.preview?.code || null;
+          const cachedRun = state.runResults.get(file.id);
+          renderQueryNotebook(nbMount, {
+            file,
+            lakeTables: getAvailableLakeTables(),
+            initialConfig: rawConfig,
+            initialResult: cachedRun?.result || (cachedRun?.error ? { error: cachedRun.error } : null),
+            isLive,
+            renderTableHtml,
+            onFetchSchema: async (lakeTable) => {
+              const meta = await workspaceApi.getTableMetadata(lakeTable.survey, lakeTable.table);
+              return (meta.rows || []).map((r) => String(r[0]));
+            },
+            onRunSql: async (sql, cfg, opts = {}) => {
+              if (!opts.silent) {
+                file.preview = { kind: 'notebook', config: cfg };
+              }
+              if (!isLive) {
+                const mock = {
+                  columns: cfg.cells?.[0]?.columns?.length
+                    ? cfg.cells[0].columns
+                    : ['region', 'hogares', 'ingreso_prom'],
+                  rows: [
+                    ['Bogotá D.C.', '38,410', '$3,420,000'],
+                    ['Antioquia', '29,180', '$2,890,500'],
+                    ['Valle del Cauca', '22,905', '$2,615,000']
+                  ],
+                  row_count: 3,
+                  elapsed_ms: 18
+                };
+                if (!opts.silent) state.runResults.set(file.id, { kind: 'query', result: mock });
+                return mock;
+              }
+              const res = await workspaceApi.executeSql(sql);
+              if (!opts.silent) {
+                state.runResults.set(file.id, { kind: 'query', result: res });
+                showToast(`Consulta ejecutada (${res.row_count} filas · ${res.elapsed_ms} ms)`);
+              }
+              return res;
+            },
+            onSaveConfig: async (cfg) => {
+              file.preview = { kind: 'notebook', config: cfg };
+              if (isLive && isWorkspaceFile) {
+                await workspaceApi.updateFile(file.id, JSON.stringify(cfg, null, 2));
+              }
+              showToast(`Notebook guardado: ${file.name}`);
+            },
+            onExport: async (kind, cols, rows) => {
+              await materializeDerivedFile(
+                file.parentFolderId,
+                file.name,
+                kind,
+                cols,
+                rows,
+                `${file.name} (${file.parentFolderName})`
+              );
+            }
+          });
+        };
+        mountNotebook();
+      }
+    }
+
+    // Open Lake Table directly inside a new Visual Query Notebook in Workspace
+    inspectorEl.querySelector('[data-open-in-notebook]')?.addEventListener('click', () => {
+      if (!file.lakeRef) return;
+      const schemaCols =
+        tableSchema && !tableSchema.error ? tableSchema.rows.map((r) => String(r[0])) : [];
+      createVisualNotebook({
+        name: `nb_${String(file.lakeRef.table || '').slice(0, 11)}`,
+        presetSource: {
+          survey: file.lakeRef.survey,
+          table: file.lakeRef.table,
+          viewName: file.lakeRef.viewName,
+          columns: schemaCols
+        }
+      });
     });
 
     // Save edited code
@@ -1252,9 +1816,14 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       });
     });
 
-    // Explicit opt-in compute: preview sample rows in DuckDB
+    // Explicit opt-in compute: switch to Muestra tab and preview sample rows in DuckDB
     inspectorEl.querySelector('[data-run-lake-preview]')?.addEventListener('click', () => {
-      loadLakePreviewOnDemand(file);
+      state.detailTab = 'sample';
+      if (state.livePreviews.has(file.id)) {
+        renderInspector();
+      } else {
+        loadLakePreviewOnDemand(file);
+      }
     });
 
     // Create SQL Query directly from a Lake Table (saved into user Workspace)
@@ -1318,6 +1887,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     state.activeNav = btn.dataset.navId;
     state.openFolderId = null;
     state.selectedFileId = null;
+    state.typeFilter = 'ALL';
     root.querySelectorAll('[data-nav-id]').forEach((b) => b.classList.toggle('is-active', b === btn));
     renderAll();
     if (state.activeNav === 'documents' || state.activeNav === 'favorites') {
@@ -1334,11 +1904,24 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     });
   });
 
-  // Search
+  // Search + CTRL+P shortcut (Databricks-style quick jump)
   searchInput.addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
     renderStage();
   });
+
+  const onWorkspaceKeydown = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+      if (!document.body.contains(root)) {
+        document.removeEventListener('keydown', onWorkspaceKeydown);
+        return;
+      }
+      e.preventDefault();
+      searchInput.focus();
+      searchInput.select();
+    }
+  };
+  document.addEventListener('keydown', onWorkspaceKeydown);
 
   // Stage clicks (Open folder, open file inspector, toggle favorite)
   stageEl.addEventListener('click', (e) => {
@@ -1417,6 +2000,8 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       }
     } else {
       state.selectedFileId = id;
+      state.detailTab = 'overview';
+      renderBreadcrumbs();
       renderStage();
       renderInspector();
       const selected = getAllFilesWithFolder().find((f) => f.id === id);
@@ -1445,7 +2030,7 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
 function getLeftNavSvg(icon) {
   switch (icon) {
     case 'folder':
-      return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>`;
+      return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9.2a2 2 0 0 1 1.55.74L11.8 7H18.5A2.5 2.5 0 0 1 21 9.5v8A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-10Z"/><line x1="3" y1="10.2" x2="21" y2="10.2"/></svg>`;
     case 'database':
       return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>`;
     case 'doc':
@@ -1464,68 +2049,91 @@ function getLargeCardSvg(type) {
   switch (type) {
     case 'Folder':
       return `
-        <svg class="ws-card-art" width="78" height="64" viewBox="0 0 88 72" fill="none">
-          <path d="M8 18C8 13.6 11.6 10 16 10H34L41 18H72C76.4 18 80 21.6 80 26V56C80 60.4 76.4 64 72 64H16C11.6 64 8 60.4 8 56V18Z" fill="#FFFFFF" stroke="#0B1F3B" stroke-width="2.6"/>
-          <path d="M8 26H80V56C80 60.4 76.4 64 72 64H16C11.6 64 8 60.4 8 56V26Z" fill="#D4F1FD" stroke="#0B1F3B" stroke-width="2.6"/>
-          <rect x="20" y="38" width="28" height="5" rx="2.5" fill="#1E3A8A" opacity="0.45"/>
-          <rect x="20" y="47" width="18" height="4" rx="2" fill="#38BDF8"/>
+        <svg class="ws-card-art" width="76" height="62" viewBox="0 0 88 72" fill="none">
+          <!-- Relleno sutil celeste en el cuerpo frontal (Paleta GeoBots) -->
+          <path d="M10 27H78V54C78 58.4 74.4 62 70 62H18C13.6 62 10 58.4 10 54V27Z" fill="rgba(56, 189, 248, 0.14)"/>
+          <!-- Silueta lineal minimalista estilo icon folder.png -->
+          <path d="M10 19C10 14.6 13.6 11 18 11H32.5C34.8 11 37 12 38.5 13.8L41.8 17.6C42.6 18.5 43.7 19 44.9 19H70C74.4 19 78 22.6 78 27V54C78 58.4 74.4 62 70 62H18C13.6 62 10 58.4 10 54V19Z" stroke="#0B1F3B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <!-- Línea divisoria horizontal de la solapa -->
+          <line x1="10" y1="27.5" x2="78" y2="27.5" stroke="#0B1F3B" stroke-width="3.2" stroke-linecap="round"/>
+        </svg>
+      `;
+    case 'Notebook':
+      return `
+        <svg class="ws-card-art" width="74" height="64" viewBox="0 0 84 72" fill="none">
+          <rect x="14" y="10" width="56" height="52" rx="9" fill="rgba(56, 189, 248, 0.1)" stroke="#0B1F3B" stroke-width="3.2" stroke-linejoin="round"/>
+          <line x1="25" y1="10" x2="25" y2="62" stroke="#0B1F3B" stroke-width="2.6"/>
+          <rect x="33" y="21" width="28" height="9" rx="4" stroke="#1E3A8A" stroke-width="2.4" fill="#FFFFFF"/>
+          <rect x="33" y="36" width="28" height="9" rx="4" stroke="#38BDF8" stroke-width="2.4" fill="#FFFFFF"/>
+          <line x1="33" y1="53" x2="50" y2="53" stroke="#0B1F3B" stroke-width="2.6" stroke-linecap="round" opacity="0.5"/>
         </svg>
       `;
     case 'Query':
       return `
-        <svg class="ws-card-art" width="78" height="62" viewBox="0 0 88 72" fill="none">
-          <rect x="8" y="10" width="72" height="52" rx="10" fill="#0B1F3B" stroke="#0B1F3B" stroke-width="2.4"/>
-          <circle cx="18" cy="19" r="2.6" fill="#EF4444"/>
-          <circle cx="26" cy="19" r="2.6" fill="#38BDF8"/>
-          <path d="M18 33L24 38L18 43" stroke="#38BDF8" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
-          <rect x="30" y="35" width="28" height="5" rx="2.5" fill="#FFFFFF" opacity="0.9"/>
-          <rect x="18" y="48" width="44" height="4" rx="2" fill="#38BDF8" opacity="0.5"/>
+        <svg class="ws-card-art" width="76" height="62" viewBox="0 0 88 72" fill="none">
+          <!-- Tinte celeste sutil en la barra superior -->
+          <path d="M12 20C12 15.6 15.6 12 20 12H68C72.4 12 76 15.6 76 20V25H12V20Z" fill="rgba(56, 189, 248, 0.16)"/>
+          <!-- Marco lineal minimalista -->
+          <rect x="12" y="12" width="64" height="48" rx="9" stroke="#0B1F3B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="12" y1="25" x2="76" y2="25" stroke="#0B1F3B" stroke-width="3" stroke-linecap="round"/>
+          <!-- Prompt minimalista >_ -->
+          <path d="M26 36L35 43L26 50" stroke="#1E3A8A" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="41" y1="50" x2="56" y2="50" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="round"/>
         </svg>
       `;
     case 'Script':
       return `
         <svg class="ws-card-art" width="76" height="62" viewBox="0 0 88 72" fill="none">
-          <rect x="10" y="10" width="68" height="52" rx="10" fill="#FFFFFF" stroke="#0B1F3B" stroke-width="2.6"/>
-          <path d="M33 28L23 36L33 44" stroke="#1E3A8A" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M55 28L65 36L55 44" stroke="#1E3A8A" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <line x1="47" y1="24" x2="41" y2="48" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="round"/>
+          <!-- Tinte azul muy sutil -->
+          <rect x="12" y="12" width="64" height="48" rx="9" fill="rgba(30, 58, 138, 0.06)"/>
+          <!-- Marco lineal minimalista -->
+          <rect x="12" y="12" width="64" height="48" rx="9" stroke="#0B1F3B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <!-- Símbolo </> minimalista -->
+          <path d="M33 28L23 36L33 44" stroke="#0B1F3B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M55 28L65 36L55 44" stroke="#0B1F3B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="47" y1="25" x2="41" y2="47" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="round"/>
         </svg>
       `;
     case 'Table':
       return `
-        <svg class="ws-card-art" width="78" height="62" viewBox="0 0 88 72" fill="none">
-          <rect x="8" y="10" width="72" height="52" rx="10" fill="#FFFFFF" stroke="#0B1F3B" stroke-width="2.5"/>
-          <path d="M8 20C8 14.5 12.5 10 18 10H70C75.5 10 80 14.5 80 20V25H8V20Z" fill="#1E3A8A"/>
-          <line x1="8" y1="38" x2="80" y2="38" stroke="#CBD5E1" stroke-width="2"/>
-          <line x1="8" y1="50" x2="80" y2="50" stroke="#CBD5E1" stroke-width="2"/>
-          <line x1="34" y1="25" x2="34" y2="62" stroke="#CBD5E1" stroke-width="2"/>
-          <line x1="58" y1="25" x2="58" y2="62" stroke="#CBD5E1" stroke-width="2"/>
-          <rect x="14" y="29" width="14" height="4.5" rx="2" fill="#38BDF8"/>
-          <rect x="40" y="42" width="12" height="4" rx="2" fill="#0B1F3B" opacity="0.35"/>
+        <svg class="ws-card-art" width="76" height="62" viewBox="0 0 88 72" fill="none">
+          <!-- Tinte sutil en la cabecera de la tabla -->
+          <path d="M12 20C12 15.6 15.6 12 20 12H68C72.4 12 76 15.6 76 20V26H12V20Z" fill="rgba(30, 58, 138, 0.14)"/>
+          <!-- Marco y grilla lineal limpia -->
+          <rect x="12" y="12" width="64" height="48" rx="9" stroke="#0B1F3B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="12" y1="26" x2="76" y2="26" stroke="#0B1F3B" stroke-width="3" stroke-linecap="round"/>
+          <line x1="12" y1="43" x2="76" y2="43" stroke="#0B1F3B" stroke-width="2.4" stroke-linecap="round" opacity="0.45"/>
+          <line x1="34" y1="26" x2="34" y2="60" stroke="#0B1F3B" stroke-width="2.4" stroke-linecap="round" opacity="0.45"/>
+          <line x1="56" y1="26" x2="56" y2="60" stroke="#0B1F3B" stroke-width="2.4" stroke-linecap="round" opacity="0.45"/>
         </svg>
       `;
     case 'Excel':
       return `
         <svg class="ws-card-art" width="72" height="66" viewBox="0 0 80 74" fill="none">
-          <path d="M18 8H50L64 22V62C64 65.3 61.3 68 58 68H18C14.7 68 12 65.3 12 62V14C12 10.7 14.7 8 18 8Z" fill="#FFFFFF" stroke="#0B1F3B" stroke-width="2.5" stroke-linejoin="round"/>
-          <path d="M50 8V22H64" stroke="#0B1F3B" stroke-width="2.5" stroke-linejoin="round"/>
-          <rect x="34" y="28" width="22" height="8" rx="2" fill="#DCFCE7"/>
-          <rect x="34" y="40" width="22" height="8" rx="2" fill="#F3F4F6"/>
-          <rect x="34" y="52" width="22" height="8" rx="2" fill="#F3F4F6"/>
-          <rect x="4" y="24" width="26" height="28" rx="6" fill="#15803D" stroke="#0B1F3B" stroke-width="2.2"/>
-          <text x="17" y="43" text-anchor="middle" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-weight="800" font-size="16">X</text>
+          <!-- Tinte esmeralda sutil en el cuerpo -->
+          <path d="M18 10H48L62 24V58C62 61.3 59.3 64 56 64H24C20.7 64 18 61.3 18 58V10Z" fill="rgba(21, 128, 61, 0.08)"/>
+          <!-- Hoja lineal con esquina doblada -->
+          <path d="M24 10H48L62 24V58C62 61.3 59.3 64 56 64H24C20.7 64 18 61.3 18 58V16C18 12.7 20.7 10 24 10Z" stroke="#0B1F3B" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M48 10V21C48 22.7 49.3 24 51 24H62" stroke="#0B1F3B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <!-- Celdas y X lineal limpia -->
+          <path d="M29 36L41 50M41 36L29 50" stroke="#15803D" stroke-width="3.2" stroke-linecap="round"/>
+          <line x1="47" y1="38" x2="53" y2="38" stroke="#0B1F3B" stroke-width="2.6" stroke-linecap="round" opacity="0.45"/>
+          <line x1="47" y1="45" x2="53" y2="45" stroke="#0B1F3B" stroke-width="2.6" stroke-linecap="round" opacity="0.45"/>
+          <line x1="47" y1="52" x2="53" y2="52" stroke="#0B1F3B" stroke-width="2.6" stroke-linecap="round" opacity="0.45"/>
         </svg>
       `;
     case 'Word':
       return `
         <svg class="ws-card-art" width="72" height="66" viewBox="0 0 80 74" fill="none">
-          <path d="M18 8H50L64 22V62C64 65.3 61.3 68 58 68H18C14.7 68 12 65.3 12 62V14C12 10.7 14.7 8 18 8Z" fill="#FFFFFF" stroke="#0B1F3B" stroke-width="2.5" stroke-linejoin="round"/>
-          <path d="M50 8V22H64" stroke="#0B1F3B" stroke-width="2.5" stroke-linejoin="round"/>
-          <rect x="34" y="30" width="22" height="4.5" rx="2.2" fill="#CBD5E1"/>
-          <rect x="34" y="40" width="20" height="4.5" rx="2.2" fill="#CBD5E1"/>
-          <rect x="34" y="50" width="15" height="4.5" rx="2.2" fill="#38BDF8"/>
-          <rect x="4" y="24" width="26" height="28" rx="6" fill="#1E3A8A" stroke="#0B1F3B" stroke-width="2.2"/>
-          <text x="17" y="43" text-anchor="middle" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-weight="800" font-size="15">W</text>
+          <!-- Tinte azul real sutil en el cuerpo -->
+          <path d="M18 10H48L62 24V58C62 61.3 59.3 64 56 64H24C20.7 64 18 61.3 18 58V10Z" fill="rgba(30, 58, 138, 0.08)"/>
+          <!-- Hoja lineal con esquina doblada -->
+          <path d="M24 10H48L62 24V58C62 61.3 59.3 64 56 64H24C20.7 64 18 61.3 18 58V16C18 12.7 20.7 10 24 10Z" stroke="#0B1F3B" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M48 10V21C48 22.7 49.3 24 51 24H62" stroke="#0B1F3B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <!-- Líneas editoriales minimalistas -->
+          <line x1="28" y1="33" x2="52" y2="33" stroke="#1E3A8A" stroke-width="3.2" stroke-linecap="round"/>
+          <line x1="28" y1="43" x2="52" y2="43" stroke="#0B1F3B" stroke-width="2.8" stroke-linecap="round" opacity="0.5"/>
+          <line x1="28" y1="52" x2="43" y2="52" stroke="#38BDF8" stroke-width="3" stroke-linecap="round"/>
         </svg>
       `;
     default:
@@ -1549,19 +2157,21 @@ function getGeoBotGuideSvg() {
 function getMiniIcon(type) {
   switch (type) {
     case 'Folder':
-      return '📁';
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9.2a2 2 0 0 1 1.55.74L11.8 7H18.5A2.5 2.5 0 0 1 21 9.5v8A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-10Z"/><line x1="3" y1="10.2" x2="21" y2="10.2"/></svg>`;
+    case 'Notebook':
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2.5"/><line x1="8" y1="3" x2="8" y2="21"/><line x1="12" y1="9" x2="16" y2="9"/><line x1="12" y1="14" x2="16" y2="14"/></svg>`;
     case 'Query':
-      return '>_';
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><polyline points="7 10 10 13 7 16"/><line x1="12" y1="16" x2="17" y2="16"/></svg>`;
     case 'Script':
-      return '</>';
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 8 4 12 8 16"/><polyline points="16 8 20 12 16 16"/><line x1="13.5" y1="6" x2="10.5" y2="18"/></svg>`;
     case 'Table':
-      return '▦';
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="10" x2="9" y2="20"/><line x1="15" y1="10" x2="15" y2="20"/></svg>`;
     case 'Excel':
-      return 'X';
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 13l6 6M15 13l-6 6"/></svg>`;
     case 'Word':
-      return 'W';
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>`;
     default:
-      return '◇';
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
   }
 }
 

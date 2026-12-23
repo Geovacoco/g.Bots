@@ -19,6 +19,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from backend.config import LAKE_ROOT, SCRIPT_TIMEOUT_SECONDS, SURVEY_LAKE_SRC
 
 EXTENSIONS = {
+    "Notebook": ".gbnb",
     "Query": ".sql",
     "Script": ".py",
     "Table": ".table",
@@ -38,7 +39,7 @@ def sanitize_filename(name: str, file_type: str) -> str:
         # Replace wrong extension only if none exists; otherwise append
         if "." not in cleaned:
             cleaned += expected_ext
-        elif file_type in ("Excel", "Word", "Query", "Script"):
+        elif file_type in ("Notebook", "Excel", "Word", "Query", "Script"):
             cleaned = f"{Path(cleaned).stem}{expected_ext}"
     return cleaned
 

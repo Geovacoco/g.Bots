@@ -106,6 +106,12 @@ class WorkspaceStore:
         if not fpath.exists():
             return rec.get("preview", {})
         try:
+            if ftype == "Notebook":
+                raw = json.loads(fpath.read_text(encoding="utf-8"))
+                return {
+                    "kind": "notebook",
+                    "config": raw,
+                }
             if ftype == "Query":
                 code = fpath.read_text(encoding="utf-8")
                 return {
@@ -628,7 +634,7 @@ class WorkspaceStore:
         source_label: Optional[str] = None,
         excerpt: Optional[str] = None,
     ) -> dict[str, Any]:
-        if file_type not in ("Query", "Script", "Table", "Excel", "Word"):
+        if file_type not in ("Notebook", "Query", "Script", "Table", "Excel", "Word"):
             raise ValueError(f"Tipo de archivo no soportado: {file_type}")
 
         with self._lock:
@@ -648,7 +654,16 @@ class WorkspaceStore:
         )
 
         # Generate the real file on disk
-        if file_type == "Query":
+        if file_type == "Notebook":
+            nb_text = content or json.dumps({"version": "2.0", "cells": []}, indent=2, ensure_ascii=False)
+            target_path.write_text(nb_text, encoding="utf-8")
+            try:
+                nb_cfg = json.loads(nb_text)
+            except Exception:
+                nb_cfg = {"version": "2.0", "cells": []}
+            preview = {"kind": "notebook", "config": nb_cfg}
+            src = source_label or f"Notebook / {default_survey}"
+        elif file_type == "Query":
             sql_code = content or sql or default_sql_for_survey(default_survey)
             preview = write_query_file(target_path, sql_code)
             src = source_label or f"DuckDB / {default_survey}"
@@ -723,8 +738,8 @@ class WorkspaceStore:
 
     def update_file_content(self, file_id: str, content: str, run_summary: Optional[str] = None) -> dict[str, Any]:
         rec, fpath = self.get_file_record(file_id)
-        if rec["type"] not in ("Query", "Script"):
-            raise ValueError("Solo se puede editar texto en archivos Query (.sql) o Script (.py).")
+        if rec["type"] not in ("Notebook", "Query", "Script"):
+            raise ValueError("Solo se puede editar texto en archivos Notebook (.gbnb), Query (.sql) o Script (.py).")
         fpath.write_text(content, encoding="utf-8")
         with self._lock:
             for item in self._meta["files"]:
@@ -737,6 +752,47 @@ class WorkspaceStore:
             self._save_meta()
             favorites = set(self._meta.get("favorites", []))
         return self._serialize_user_file(rec, favorites, include_preview=True)
+
+    def rename_file(self, file_id: str, new_name: str) -> dict[str, Any]:
+        cleaned_input = (new_name or "").strip()
+        if not cleaned_input:
+            raise ValueError("El nombre no puede estar vacío.")
+        rec, fpath = self.get_file_record(file_id)
+        safe_name = sanitize_filename(cleaned_input, rec["type"])
+        new_path = fpath.parent / safe_name
+        if new_path != fpath:
+            if new_path.exists():
+                new_path = fpath.parent / f"{new_path.stem}_{int(time.time()) % 10000}{new_path.suffix}"
+                safe_name = new_path.name
+            if fpath.exists():
+                fpath.rename(new_path)
+        new_rel = new_path.relative_to(self.storage_root).as_posix()
+        with self._lock:
+            for item in self._meta["files"]:
+                if item["id"] == file_id:
+                    item["name"] = safe_name
+                    item["rel_path"] = new_rel
+                    item["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                    rec = item
+                    break
+            self._save_meta()
+            favorites = set(self._meta.get("favorites", []))
+        return self._serialize_user_file(rec, favorites, include_preview=True)
+
+    def rename_folder(self, folder_id: str, new_name: str) -> dict[str, Any]:
+        if folder_id.startswith("folder-survey-") or folder_id == "folder-lake-catalog":
+            raise PermissionError("Las carpetas del Survey Lake y del Catálogo son de solo lectura.")
+        cleaned = (new_name or "").strip()
+        if not cleaned:
+            raise ValueError("El nombre de la carpeta no puede estar vacío.")
+        with self._lock:
+            folder_rec = next((f for f in self._meta["folders"] if f["id"] == folder_id), None)
+            if folder_rec is None:
+                raise KeyError(f"Carpeta no encontrada: {folder_id}")
+            folder_rec["name"] = cleaned
+            folder_rec["updated_at"] = datetime.now().isoformat(timespec="seconds")
+            self._save_meta()
+        return {"id": folder_id, "name": cleaned}
 
     def delete_file(self, file_id: str) -> bool:
         rec, fpath = self.get_file_record(file_id)

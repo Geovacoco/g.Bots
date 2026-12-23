@@ -26,7 +26,7 @@ class CreateFolderRequest(BaseModel):
 
 class CreateFileRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=160)
-    type: Literal["Query", "Script", "Table", "Excel", "Word"]
+    type: Literal["Notebook", "Query", "Script", "Table", "Excel", "Word"]
     owner: str = "geovacoco@gmail.com"
     content: Optional[str] = None
     sql: Optional[str] = None
@@ -38,6 +38,10 @@ class CreateFileRequest(BaseModel):
 
 class UpdateFileRequest(BaseModel):
     content: str
+
+
+class RenameRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=140)
 
 
 class SqlQueryRequest(BaseModel):
@@ -162,6 +166,17 @@ def create_app(
             description=req.description,
         )
 
+    @app.patch("/api/workspace/folders/{folder_id}/rename")
+    def rename_folder(folder_id: str, req: RenameRequest):
+        try:
+            return store.rename_folder(folder_id, req.name)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.delete("/api/workspace/folders/{folder_id}")
     def delete_folder(folder_id: str):
         try:
@@ -193,6 +208,15 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.patch("/api/workspace/files/{file_id}/rename")
+    def rename_file(file_id: str, req: RenameRequest):
+        try:
+            return store.rename_file(file_id, req.name)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.put("/api/workspace/files/{file_id}")
     def update_file(file_id: str, req: UpdateFileRequest):

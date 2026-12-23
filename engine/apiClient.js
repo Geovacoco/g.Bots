@@ -39,6 +39,13 @@ export const workspaceApi = {
     });
   },
 
+  renameFolder(folderId, name) {
+    return requestJson(`/api/workspace/folders/${encodeURIComponent(folderId)}/rename`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name })
+    });
+  },
+
   deleteFolder(folderId) {
     return requestJson(`/api/workspace/folders/${encodeURIComponent(folderId)}`, {
       method: 'DELETE'
@@ -49,6 +56,13 @@ export const workspaceApi = {
     return requestJson(`/api/workspace/folders/${encodeURIComponent(folderId)}/files`, {
       method: 'POST',
       body: JSON.stringify(payload)
+    });
+  },
+
+  renameFile(fileId, name) {
+    return requestJson(`/api/workspace/files/${encodeURIComponent(fileId)}/rename`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name })
     });
   },
 
