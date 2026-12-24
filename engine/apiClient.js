@@ -98,6 +98,10 @@ export const workspaceApi = {
     );
   },
 
+  getSurveyWeight(survey) {
+    return requestJson(`/api/metadata/surveys/${encodeURIComponent(survey)}/weight`);
+  },
+
   previewLakeTable(survey, table, limit = 15) {
     return requestJson(
       `/api/lake/surveys/${encodeURIComponent(survey)}/tables/${encodeURIComponent(table)}/preview?limit=${limit}`
@@ -108,6 +112,20 @@ export const workspaceApi = {
     return requestJson('/api/query/sql', {
       method: 'POST',
       body: JSON.stringify({ sql, limit })
+    });
+  },
+
+  querySelect(payload) {
+    return requestJson('/api/query/select', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  queryTabulate(payload) {
+    return requestJson('/api/query/tabulate', {
+      method: 'POST',
+      body: JSON.stringify(payload)
     });
   },
 

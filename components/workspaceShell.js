@@ -1685,6 +1685,31 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
               const meta = await workspaceApi.getTableMetadata(lakeTable.survey, lakeTable.table);
               return (meta.rows || []).map((r) => String(r[0]));
             },
+            onFetchSurveyWeight: async (survey) => {
+              if (!isLive || !survey) return null;
+              const data = await workspaceApi.getSurveyWeight(survey);
+              return data?.weight || null;
+            },
+            onRunSelect: async (payload, cfg) => {
+              file.preview = { kind: 'notebook', config: cfg };
+              if (!isLive) {
+                throw new Error('Conecta el backend FastAPI para ejecutar lake.select().');
+              }
+              const res = await workspaceApi.querySelect(payload);
+              state.runResults.set(file.id, { kind: 'query', result: res });
+              showToast(`Select ejecutado (${res.row_count} filas · ${res.elapsed_ms} ms)`);
+              return res;
+            },
+            onRunTabulate: async (payload, cfg) => {
+              file.preview = { kind: 'notebook', config: cfg };
+              if (!isLive) {
+                throw new Error('Conecta el backend FastAPI para ejecutar Tabulate.');
+              }
+              const res = await workspaceApi.queryTabulate(payload);
+              state.runResults.set(file.id, { kind: 'query', result: res });
+              showToast(`Tabulate ejecutado (${res.row_count} filas · ${res.elapsed_ms} ms)`);
+              return res;
+            },
             onRunSql: async (sql, cfg, opts = {}) => {
               if (!opts.silent) {
                 file.preview = { kind: 'notebook', config: cfg };

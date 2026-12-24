@@ -2957,3 +2957,44 @@ body[data-layer='workspace'] {
   border-color: var(--color-primary);
   color: var(--color-navy);
 }
+
+/* ── Compact Variable Picker Lists & Weight Popover ── */
+.nb-widget-bar-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nb-widget-bar-right .nb-limit-widget {
+  margin-left: 0;
+}
+
+.nb-weight-anchor .nb-widget-popover {
+  left: auto;
+  right: 0;
+}
+
+.nb-var-picker-list {
+  max-height: 132px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  padding: 3px;
+  background: #f8fafc;
+}
+
+.nb-weight-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0 6px;
+}
+
+.nb-radio-opt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.78rem;
+  color: #1e293b;
+  cursor: pointer;
+}

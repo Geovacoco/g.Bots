@@ -18,6 +18,8 @@ from backend.config import LAKE_ROOT, SURVEY_LAKE_SRC
 if SURVEY_LAKE_SRC.exists() and str(SURVEY_LAKE_SRC) not in sys.path:
     sys.path.insert(0, str(SURVEY_LAKE_SRC))
 
+import survey_lake
+import yaml
 from survey_lake.catalog.manifest import Catalog
 from survey_lake.crosswalk.registry import load_crosswalk
 from survey_lake.query.engine import _month_ranges
@@ -34,6 +36,7 @@ class MetadataService:
         self._manifest_mtime: Optional[float] = None
         self._variables = None
         self._crosswalk = None
+        self._surveys_raw: Optional[dict[str, dict[str, Any]]] = None
 
     @property
     def available(self) -> bool:
@@ -57,12 +60,36 @@ class MetadataService:
             self._crosswalk = load_crosswalk()
         return self._crosswalk
 
+    def _get_surveys_raw(self) -> dict[str, dict[str, Any]]:
+        if self._surveys_raw is not None:
+            return self._surveys_raw
+        candidates = [
+            self.lake_root / "surveys.yaml",
+            self.lake_root.parent / "crosswalk" / "surveys.yaml",
+            Path(survey_lake.__file__).resolve().parent / "crosswalk" / "surveys.yaml",
+        ]
+        for path in candidates:
+            if path.exists():
+                with open(path, encoding="utf-8") as fh:
+                    raw = yaml.safe_load(fh) or {}
+                self._surveys_raw = dict(raw.get("surveys") or {})
+                return self._surveys_raw
+        self._surveys_raw = {}
+        return self._surveys_raw
+
+    def get_survey_weight(self, survey: str) -> dict[str, Any]:
+        """Return default expansion factor column declared in surveys.yaml (0 DuckDB)."""
+        with self._lock:
+            cfg = self._get_surveys_raw().get(survey) or {}
+        return {"survey": survey, "weight": cfg.get("weight")}
+
     def refresh(self) -> None:
         with self._lock:
             self._catalog = None
             self._manifest_mtime = None
             self._variables = None
             self._crosswalk = None
+            self._surveys_raw = None
 
     # ── Layer 1: Instant Root Discovery (~1 ms) ──────────────────
 

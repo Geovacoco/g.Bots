@@ -54,7 +54,17 @@ class SelectQueryRequest(BaseModel):
     columns: list[str] = Field(..., min_length=1)
     year: Optional[Any] = None
     mes: Optional[Any] = None
+    where: Optional[str] = None
     limit: int = Field(default=100, ge=1, le=MAX_QUERY_ROWS)
+
+
+class CustomStatSpec(BaseModel):
+    label: Optional[str] = None
+    fn: Literal["total", "mean", "count", "rate"] = "total"
+    var: Optional[str] = None
+    where: Optional[str] = None
+    over: Optional[str] = None
+    scale: Optional[float] = None
 
 
 class TabulateQueryRequest(BaseModel):
@@ -62,10 +72,14 @@ class TabulateQueryRequest(BaseModel):
     rows: list[str] = Field(default_factory=lambda: ["time"])
     cols: list[str] = Field(default_factory=list)
     stats: Optional[list[str]] = None
+    custom_stats: Optional[list[CustomStatSpec]] = None
     year: Optional[Any] = None
     mes: Optional[Any] = None
     periodo: str = "mes"
     totals: bool = True
+    format: Literal["wide", "long"] = "wide"
+    weight_mode: Literal["default", "none", "custom"] = "default"
+    weight_column: Optional[str] = None
 
 
 class IndicatorsQueryRequest(BaseModel):
@@ -150,6 +164,10 @@ def create_app(
             return metadata.get_table_metadata(survey=survey, table=table)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/metadata/surveys/{survey}/weight")
+    def get_survey_weight(survey: str):
+        return metadata.get_survey_weight(survey=survey)
 
     @app.get("/api/workspace/files/{file_id}/preview")
     def get_file_preview(file_id: str):
@@ -338,6 +356,7 @@ def create_app(
                 columns=req.columns,
                 year=req.year,
                 mes=req.mes,
+                where=req.where,
                 limit=req.limit,
             )
         except LAKE_ERRORS as exc:
@@ -351,10 +370,14 @@ def create_app(
                 rows=req.rows,
                 cols=req.cols,
                 stats=req.stats,
+                custom_stats=[cs.model_dump() for cs in req.custom_stats] if req.custom_stats else None,
                 year=req.year,
                 mes=req.mes,
                 periodo=req.periodo,
                 totals=req.totals,
+                output_format=req.format,
+                weight_mode=req.weight_mode,
+                weight_column=req.weight_column,
             )
         except LAKE_ERRORS as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

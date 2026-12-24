@@ -23,6 +23,8 @@ from survey_lake.query.engine import (
     SurveyNotFoundError,
     _month_ranges,
 )
+from survey_lake.query.tabulate import _DEFAULT_WEIGHT, Count, Mean, Rate, Total
+from survey_lake.variables import VariableError
 
 
 def _format_cell(val: Any) -> Any:
@@ -73,6 +75,20 @@ def _df_to_table_payload(df, max_rows: int = MAX_QUERY_ROWS) -> dict[str, Any]:
         "total_rows": total_rows,
         "truncated": truncated,
     }
+
+
+def _wide_df_to_table_payload(df, max_rows: int = MAX_QUERY_ROWS) -> dict[str, Any]:
+    """Serialize a wide Tabulation.to_df() (potentially MultiIndex rows/cols) cleanly."""
+    import pandas as pd
+
+    reset = df.reset_index()
+    if isinstance(reset.columns, pd.MultiIndex):
+        flat_cols = []
+        for col_tuple in reset.columns:
+            parts = [str(p).strip() for p in col_tuple if str(p).strip() not in ("", "None")]
+            flat_cols.append(" · ".join(parts) if parts else "col")
+        reset.columns = flat_cols
+    return _df_to_table_payload(reset, max_rows=max_rows)
 
 
 class LakeService:
@@ -407,9 +423,10 @@ class LakeService:
         columns: list[str],
         year: Optional[Any] = None,
         mes: Optional[Any] = None,
+        where: Optional[str] = None,
         limit: int = 100,
     ) -> dict[str, Any]:
-        """Execute a semantic microdata select() via LakeEngine."""
+        """Execute a semantic microdata select() via LakeEngine (with optional post-WHERE filter)."""
         if not columns:
             raise ValueError("Indica al menos una columna para select().")
 
@@ -427,9 +444,17 @@ class LakeService:
                 filter_kwargs["mes"] = mes
             if filter_kwargs:
                 q = q.filter(**filter_kwargs)
-            q = q.limit(max(1, min(limit, MAX_QUERY_ROWS)))
-            sql = q.sql
-            df = q.to_df()
+
+            safe_limit = max(1, min(limit, MAX_QUERY_ROWS))
+            cleaned_where = (where or "").strip()
+            if cleaned_where:
+                base_sql = q.sql
+                sql = f"SELECT * FROM ({base_sql}) AS _q WHERE {cleaned_where} LIMIT {safe_limit}"
+                df = self._engine._conn.sql(sql).df()
+            else:
+                q = q.limit(safe_limit)
+                sql = q.sql
+                df = q.to_df()
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
 
             payload = _df_to_table_payload(df, max_rows=MAX_QUERY_ROWS)
@@ -448,10 +473,14 @@ class LakeService:
         rows: Optional[list[str]] = None,
         cols: Optional[list[str]] = None,
         stats: Optional[list[str]] = None,
+        custom_stats: Optional[list[dict[str, Any]]] = None,
         year: Optional[Any] = None,
         mes: Optional[Any] = None,
         periodo: str = "mes",
         totals: bool = True,
+        output_format: str = "wide",
+        weight_mode: str = "default",
+        weight_column: Optional[str] = None,
     ) -> dict[str, Any]:
         """Execute a weighted tabulation via LakeEngine.tabulate()."""
         with self._lock, warnings.catch_warnings(record=True) as caught:
@@ -459,11 +488,60 @@ class LakeService:
             self._ensure_loaded()
             assert self._engine is not None
 
+            if weight_mode == "none":
+                weight_arg: Any = None
+                weight_used: Optional[str] = None
+            elif weight_mode == "custom":
+                if not weight_column or not str(weight_column).strip():
+                    raise ValueError("Indica una columna de ponderación para weight_mode='custom'.")
+                weight_arg = str(weight_column).strip()
+                weight_used = weight_arg
+            else:
+                weight_arg = _DEFAULT_WEIGHT
+                cfg = self._engine._get_survey_config(survey)
+                weight_used = cfg.weight
+
+            stats_arg: Any = stats
+            if custom_stats:
+                built: dict[str, Any] = {}
+                for s_name in (stats or []):
+                    built[s_name] = s_name
+                for spec in custom_stats:
+                    fn = str(spec.get("fn") or "total").lower()
+                    var = (spec.get("var") or "").strip() or None
+                    where = (spec.get("where") or "").strip() or None
+                    over = (spec.get("over") or "").strip() or None
+                    scale = float(
+                        spec.get("scale")
+                        if spec.get("scale") is not None
+                        else (100.0 if fn == "rate" else 1.0)
+                    )
+                    label = (spec.get("label") or "").strip()
+                    if fn == "mean":
+                        if not var:
+                            raise ValueError("Mean requiere elegir una variable numérica.")
+                        built[label or f"Media {var}"] = Mean(var=var, where=where, scale=scale)
+                    elif fn == "count":
+                        built[label or "Muestra (n)"] = Count(where=where)
+                    elif fn == "rate":
+                        if not where:
+                            raise ValueError("Rate requiere una condición en Filtros.")
+                        built[label or "Tasa (%)"] = Rate(where=where, over=over, scale=scale)
+                    else:
+                        default_lbl = (
+                            f"Total {var}"
+                            if var
+                            else ("Registros" if weight_mode == "none" else "Población")
+                        )
+                        built[label or default_lbl] = Total(where=where, var=var, scale=scale)
+                stats_arg = built
+
             t0 = time.perf_counter()
             t = self._engine.tabulate(
                 rows=rows or ["time"],
                 cols=cols or [],
-                stats=stats,
+                stats=stats_arg,
+                weight=weight_arg,
                 totals=totals,
                 periodo=periodo,
             ).survey(survey)
@@ -476,12 +554,17 @@ class LakeService:
                 t = t.filter(**filter_kwargs)
 
             sql = t.sql
-            df = t.to_long()
-            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+            if output_format == "wide":
+                df = t.to_df()
+                payload = _wide_df_to_table_payload(df, max_rows=MAX_QUERY_ROWS)
+            else:
+                df = t.to_long()
+                payload = _df_to_table_payload(df, max_rows=MAX_QUERY_ROWS)
 
-            payload = _df_to_table_payload(df, max_rows=MAX_QUERY_ROWS)
+            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
             payload.update(
                 {
+                    "weight_used": weight_used,
                     "sql": sql,
                     "elapsed_ms": elapsed_ms,
                     "warnings": sorted({str(w.message) for w in caught}),
@@ -538,6 +621,7 @@ class LakeService:
 # Re-export domain errors for clean HTTP mapping
 LAKE_ERRORS = (
     ToolInputError,
+    VariableError,
     ColumnNotFoundError,
     ColumnNotAvailableError,
     SurveyNotFoundError,
