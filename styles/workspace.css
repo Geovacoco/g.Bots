@@ -2998,3 +2998,185 @@ body[data-layer='workspace'] {
   color: #1e293b;
   cursor: pointer;
 }
+
+/* ── Nested Folder Breadcrumb Links ── */
+.ws-crumb-link {
+  border: none;
+  background: transparent;
+  color: #334155;
+  font-size: 0.88rem;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.ws-crumb-link:hover {
+  background: #e2e8f0;
+  color: #0b1f3b;
+}
+
+/* ── Subtle Info Notice inside Notebook Cell (non-error guidance) ── */
+.nb-cell-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.78rem;
+}
+
+.nb-cell-notice svg {
+  color: #0284c7;
+  flex-shrink: 0;
+}
+
+.nb-notice-cta {
+  margin-left: auto;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0b1f3b;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.nb-notice-cta:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+/* ── Drive-Style Compact Subfolders & Semantic File Type Accents ── */
+.ws-stage-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.ws-section-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #64748b;
+  margin-bottom: 10px;
+}
+
+.ws-folder-pill-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.ws-folder-pill {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+
+.ws-folder-pill:hover {
+  border-color: var(--color-navy);
+  box-shadow: 0 3px 0 rgba(11, 31, 59, 0.12);
+  transform: translateY(-1px);
+}
+
+.ws-folder-pill-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #f1f5f9;
+  color: var(--color-navy);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ws-folder-pill-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.ws-folder-pill-title {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--color-navy);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-folder-pill-sub {
+  font-size: 0.72rem;
+  color: #64748b;
+}
+
+.ws-folder-pill-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.ws-folder-pill:hover .ws-folder-pill-actions {
+  opacity: 1;
+}
+
+.ws-pill-action-btn {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.ws-pill-action-btn:hover {
+  background: #f1f5f9;
+  color: var(--color-navy);
+}
+
+.ws-pill-action-btn.is-fav {
+  color: #eab308;
+  opacity: 1;
+}
+
+.ws-pill-action-btn.ws-pill-del:hover {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+/* Neutral monochrome kind tags (Linear / Databricks style) */
+.ws-kind-notebook,
+.ws-kind-query,
+.ws-kind-script,
+.ws-kind-table,
+.ws-kind-excel,
+.ws-kind-word {
+  color: #334155;
+  border-color: #e2e8f0;
+  background: #f8fafc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+}
+
+.dot-notebook { background: #38bdf8; }
+.dot-query,
+.dot-script,
+.dot-table,
+.dot-excel,
+.dot-word { background: #64748b; }

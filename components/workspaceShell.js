@@ -182,7 +182,43 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
   }
 
   function getWorkspaceFolders() {
-    return state.folders.filter((f) => !isLakeFolder(f));
+    return state.folders.filter((f) => !isLakeFolder(f) && !f.parentId);
+  }
+
+  function registerFolderRecord(folderObj) {
+    if (!folderObj || !folderObj.id) return folderObj;
+    const existing = state.folders.find((f) => f.id === folderObj.id);
+    if (existing) {
+      Object.assign(existing, {
+        name: folderObj.name,
+        parentId: folderObj.parentId ?? existing.parentId ?? null,
+        childrenCount: folderObj.childrenCount ?? existing.childrenCount ?? 0,
+        favorite: folderObj.favorite ?? existing.favorite ?? false,
+        relativeTime: folderObj.relativeTime ?? existing.relativeTime
+      });
+      return existing;
+    }
+    const normalized = {
+      ...folderObj,
+      parentId: folderObj.parentId ?? null,
+      children: Array.isArray(folderObj.children) ? folderObj.children : []
+    };
+    state.folders.push(normalized);
+    return normalized;
+  }
+
+  function getFolderAncestors(folder) {
+    const chain = [];
+    const seen = new Set();
+    let curr = folder;
+    while (curr && curr.parentId && !seen.has(curr.parentId)) {
+      seen.add(curr.parentId);
+      const parent = state.folders.find((f) => f.id === curr.parentId);
+      if (!parent) break;
+      chain.unshift(parent);
+      curr = parent;
+    }
+    return chain;
   }
 
   function getLakeFolders() {
@@ -384,6 +420,10 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
       const data = await workspaceApi.getFolderItems(folder.id);
       folder.children = (data.items || []).map((c) => {
         const item = { ...c };
+        if (item.type === 'Folder') {
+          item.parentId = item.parentId ?? folder.id;
+          return registerFolderRecord(item);
+        }
         if (String(item.name || '').toLowerCase().includes('.gbnb')) {
           item.type = 'Notebook';
         }
@@ -595,10 +635,30 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
           await workspaceApi.deleteFolder(folder.id);
         }
         await animateItemRemoval(folder.id);
-        state.folders = state.folders.filter((f) => f.id !== folder.id);
+        const parentId = folder.parentId || null;
+        // Remove folder and any descendant folders from state.folders
+        const toRemove = new Set([folder.id]);
+        let added = true;
+        while (added) {
+          added = false;
+          for (const f of state.folders) {
+            if (f.parentId && toRemove.has(f.parentId) && !toRemove.has(f.id)) {
+              toRemove.add(f.id);
+              added = true;
+            }
+          }
+        }
+        state.folders = state.folders.filter((f) => !toRemove.has(f.id));
+        if (parentId) {
+          const parentFolder = state.folders.find((f) => f.id === parentId);
+          if (parentFolder && Array.isArray(parentFolder.children)) {
+            parentFolder.children = parentFolder.children.filter((c) => c.id !== folder.id);
+            parentFolder.childrenCount = parentFolder.children.length;
+          }
+        }
         invalidateLazyViews();
-        if (state.openFolderId === folder.id) {
-          state.openFolderId = null;
+        if (toRemove.has(state.openFolderId)) {
+          state.openFolderId = parentId;
           state.selectedFileId = null;
         }
         renderAll();
@@ -754,16 +814,27 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
 
     if ((state.activeNav === 'workspace' || state.activeNav === 'survey-lake') && openFolder) {
       const rootLabel = state.activeNav === 'survey-lake' ? 'Survey Lake' : 'Workspace';
-      const itemUnit = state.activeNav === 'survey-lake' ? 'tablas' : 'archivos';
+      const itemUnit = state.activeNav === 'survey-lake' ? 'tablas' : 'elementos';
       const canDeleteFolder = isRemovableItem(openFolder);
+      const ancestors = getFolderAncestors(openFolder);
+      const ancestorCrumbsHtml = ancestors
+        .map(
+          (anc) => `
+          <button type="button" class="ws-crumb-link" data-jump-folder="${anc.id}">${escapeHtml(anc.name)}</button>
+          <span class="ws-crumb-sep">/</span>
+        `
+        )
+        .join('');
+
       breadcrumbsEl.innerHTML = `
-        <button type="button" class="ws-back-btn" data-go-root title="Volver a ${rootLabel}">
+        <button type="button" class="ws-back-btn" data-go-root title="Volver a ${escapeHtml(rootLabel)}">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <polyline points="15 18 9 12 15 6" />
           </svg>
-          <span>${rootLabel}</span>
+          <span>${escapeHtml(rootLabel)}</span>
         </button>
         <span class="ws-crumb-sep">/</span>
+        ${ancestorCrumbsHtml}
         ${
           canDeleteFolder
             ? `<input type="text" class="ws-title-input ws-crumb-title-input" data-rename-folder-input value="${escapeHtml(openFolder.name)}" maxlength="80" title="${escapeHtml(openFolder.name)}" size="${Math.min(Math.max(openFolder.name.length + 1, 8), 36)}" aria-label="Nombre de carpeta" />`
@@ -783,6 +854,13 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
         state.openFolderId = null;
         state.selectedFileId = null;
         renderAll();
+      });
+      breadcrumbsEl.querySelectorAll('[data-jump-folder]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.openFolderId = btn.dataset.jumpFolder;
+          state.selectedFileId = null;
+          renderAll();
+        });
       });
       breadcrumbsEl.querySelector('[data-delete-open-folder]')?.addEventListener('click', () => {
         handleRemoveItem(openFolder.id, 'folder');
@@ -889,10 +967,15 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
 
         if (kind === 'Folder') {
           const name = 'Carpeta';
+          const parentId = inWorkspaceFolder ? openFolder.id : null;
           try {
             let newFolder;
             if (isLive) {
-              newFolder = await workspaceApi.createFolder({ name, owner: activeEmail });
+              newFolder = await workspaceApi.createFolder({
+                name,
+                owner: activeEmail,
+                parent_id: parentId
+              });
             } else {
               newFolder = {
                 id: `folder-${Date.now()}`,
@@ -903,17 +986,28 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
                 relativeTime: 'just now',
                 favorite: false,
                 source: 'workspace',
+                parentId,
                 loaded: true,
                 childrenCount: 0,
                 description: `Carpeta de proyecto "${name}" en GeoBots Survey Lake.`,
                 children: []
               };
             }
-            state.folders.unshift(newFolder);
+            const registered = registerFolderRecord(newFolder);
+            if (parentId && openFolder) {
+              if (!Array.isArray(openFolder.children)) openFolder.children = [];
+              openFolder.children.unshift(registered);
+              openFolder.childrenCount = openFolder.children.length;
+              openFolder.loaded = true;
+            }
             state.activeNav = 'workspace';
-            state.openFolderId = newFolder.id;
+            state.openFolderId = registered.id;
             renderAll();
-            showToast(`Carpeta creada: ${newFolder.name}`);
+            showToast(
+              parentId
+                ? `Subcarpeta creada en ${openFolder.name}: ${registered.name}`
+                : `Carpeta creada: ${registered.name}`
+            );
           } catch (err) {
             showToast(`Error creando carpeta: ${err.message}`);
           }
@@ -1137,27 +1231,56 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
           ? 'No se detectaron encuestas en el Survey Lake. Verifica la ruta configurada (C:\\datos\\lake).'
           : 'Esta carpeta aún no tiene archivos. Usa el panel izquierdo para agregar Queries, Scripts, Tablas, Excel o Word.';
 
-    const cardsHtml =
-      items.length === 0
-        ? `<div class="ws-empty-grid">${emptyGridMessage}</div>`
-        : items
-            .map((item, idx) => {
-              const isFolder = item.type === 'Folder';
-              const itemKind = isFolder ? 'folder' : 'file';
-              const removable = isRemovableItem(item);
-              const staggerIndex = showGuide ? idx + 1 : idx;
-              const subText = isFolder
-                ? `${getFolderCount(item)} ${isLakeFolder(item) ? 'tablas' : 'elementos'} · ${item.relativeTime}`
-                : `${item.parentFolderName || 'Survey Lake'} · ${item.relativeTime}`;
+    const renderCard = (item, idx) => {
+      const isFolder = item.type === 'Folder';
+      const itemKind = isFolder ? 'folder' : 'file';
+      const removable = isRemovableItem(item);
+      const staggerIndex = showGuide ? idx + 1 : idx;
+      const typeSlug = item.type.toLowerCase();
+      const subText = isFolder
+        ? `${getFolderCount(item)} ${isLakeFolder(item) ? 'tablas' : 'elementos'} · ${item.relativeTime}`
+        : `${item.parentFolderName || 'Survey Lake'} · ${item.relativeTime}`;
 
-              return `
+      // Compact horizontal Drive-style pill for subfolders inside an open folder
+      if (isFolder && openFolder) {
+        return `
+          <article
+            class="ws-folder-pill ws-card-enter"
+            style="--stagger-idx: ${staggerIndex}"
+            data-item-id="${item.id}"
+            data-item-kind="folder"
+          >
+            <div class="ws-folder-pill-ico">
+              ${getLeftNavSvg('folder')}
+            </div>
+            <div class="ws-folder-pill-info">
+              <h3 class="ws-folder-pill-title" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</h3>
+              <span class="ws-folder-pill-sub">${getFolderCount(item)} elementos</span>
+            </div>
+            <div class="ws-folder-pill-actions">
+              <button type="button" class="ws-pill-action-btn ${item.favorite ? 'is-fav' : ''}" data-fav-id="${item.id}" title="Favorito" aria-label="Favorito">
+                ${item.favorite ? '★' : '☆'}
+              </button>
+              ${
+                removable
+                  ? `<button type="button" class="ws-pill-action-btn ws-pill-del" data-delete-id="${item.id}" data-delete-kind="folder" title="Eliminar" aria-label="Eliminar ${escapeHtml(item.name)}">
+                       ${getTrashSvg()}
+                     </button>`
+                  : ''
+              }
+            </div>
+          </article>
+        `;
+      }
+
+      return `
         <article
-          class="ws-card ws-card-enter ${item.id === state.selectedFileId ? 'is-selected' : ''} ${isFolder ? 'is-folder-card' : ''}"
+          class="ws-card ws-card-type-${typeSlug} ws-card-enter ${item.id === state.selectedFileId ? 'is-selected' : ''} ${isFolder ? 'is-folder-card' : ''}"
           style="--stagger-idx: ${staggerIndex}"
           data-item-id="${item.id}"
           data-item-kind="${itemKind}"
         >
-          <div class="ws-card-thumb ws-thumb-${item.type.toLowerCase()}">
+          <div class="ws-card-thumb ws-thumb-${typeSlug}">
             ${
               removable
                 ? `<button type="button" class="ws-card-delete" data-delete-id="${item.id}" data-delete-kind="${itemKind}" title="Eliminar" aria-label="Eliminar ${escapeHtml(item.name)}">
@@ -1168,8 +1291,8 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
             <button type="button" class="ws-card-star ${item.favorite ? 'is-fav' : ''}" data-fav-id="${item.id}" title="Favorito" aria-label="Favorito">
               ${item.favorite ? '★' : '☆'}
             </button>
-            <span class="ws-card-kind-tag">
-              <span class="ws-dot-ind dot-${item.type.toLowerCase()}"></span>
+            <span class="ws-card-kind-tag ws-kind-${typeSlug}">
+              <span class="ws-dot-ind dot-${typeSlug}"></span>
               <span>${item.type}</span>
             </span>
             ${getLargeCardSvg(item.type)}
@@ -1183,9 +1306,39 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
           </div>
         </article>
       `;
-            })
-            .join('');
+    };
 
+    if (items.length === 0) {
+      stageEl.innerHTML = `<div class="ws-card-grid">${guideHtml}<div class="ws-empty-grid">${emptyGridMessage}</div></div>`;
+      return;
+    }
+
+    const folderItems = items.filter((it) => it.type === 'Folder');
+    const fileItems = items.filter((it) => it.type !== 'Folder');
+
+    if (openFolder && folderItems.length > 0) {
+      const foldersHtml = folderItems.map((it, i) => renderCard(it, i)).join('');
+      const filesHtml = fileItems.map((it, i) => renderCard(it, i)).join('');
+      stageEl.innerHTML = `
+        <div class="ws-stage-sections">
+          <div class="ws-stage-section">
+            <div class="ws-section-label">Carpetas (${folderItems.length})</div>
+            <div class="ws-folder-pill-grid">${foldersHtml}</div>
+          </div>
+          ${
+            fileItems.length > 0
+              ? `<div class="ws-stage-section">
+                   <div class="ws-section-label">Archivos (${fileItems.length})</div>
+                   <div class="ws-card-grid">${filesHtml}</div>
+                 </div>`
+              : ''
+          }
+        </div>
+      `;
+      return;
+    }
+
+    const cardsHtml = items.map((item, idx) => renderCard(item, idx)).join('');
     stageEl.innerHTML = `<div class="ws-card-grid">${guideHtml}${cardsHtml}</div>`;
   }
 
@@ -2086,50 +2239,41 @@ function getLargeCardSvg(type) {
     case 'Notebook':
       return `
         <svg class="ws-card-art" width="74" height="64" viewBox="0 0 84 72" fill="none">
-          <rect x="14" y="10" width="56" height="52" rx="9" fill="rgba(56, 189, 248, 0.1)" stroke="#0B1F3B" stroke-width="3.2" stroke-linejoin="round"/>
-          <line x1="25" y1="10" x2="25" y2="62" stroke="#0B1F3B" stroke-width="2.6"/>
-          <rect x="33" y="21" width="28" height="9" rx="4" stroke="#1E3A8A" stroke-width="2.4" fill="#FFFFFF"/>
-          <rect x="33" y="36" width="28" height="9" rx="4" stroke="#38BDF8" stroke-width="2.4" fill="#FFFFFF"/>
-          <line x1="33" y1="53" x2="50" y2="53" stroke="#0B1F3B" stroke-width="2.6" stroke-linecap="round" opacity="0.5"/>
+          <rect x="14" y="10" width="56" height="52" rx="9" fill="rgba(56, 189, 248, 0.08)" stroke="#0B1F3B" stroke-width="3" stroke-linejoin="round"/>
+          <line x1="25" y1="10" x2="25" y2="62" stroke="#0B1F3B" stroke-width="2.4"/>
+          <rect x="33" y="21" width="28" height="9" rx="4" stroke="#0B1F3B" stroke-width="2.2" fill="#FFFFFF"/>
+          <rect x="33" y="36" width="28" height="9" rx="4" stroke="#38BDF8" stroke-width="2.2" fill="#FFFFFF"/>
+          <line x1="33" y1="53" x2="50" y2="53" stroke="#0B1F3B" stroke-width="2.4" stroke-linecap="round" opacity="0.45"/>
         </svg>
       `;
     case 'Query':
       return `
         <svg class="ws-card-art" width="76" height="62" viewBox="0 0 88 72" fill="none">
-          <!-- Tinte celeste sutil en la barra superior -->
-          <path d="M12 20C12 15.6 15.6 12 20 12H68C72.4 12 76 15.6 76 20V25H12V20Z" fill="rgba(56, 189, 248, 0.16)"/>
-          <!-- Marco lineal minimalista -->
-          <rect x="12" y="12" width="64" height="48" rx="9" stroke="#0B1F3B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <line x1="12" y1="25" x2="76" y2="25" stroke="#0B1F3B" stroke-width="3" stroke-linecap="round"/>
-          <!-- Prompt minimalista >_ -->
-          <path d="M26 36L35 43L26 50" stroke="#1E3A8A" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <line x1="41" y1="50" x2="56" y2="50" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="round"/>
+          <path d="M12 20C12 15.6 15.6 12 20 12H68C72.4 12 76 15.6 76 20V25H12V20Z" fill="rgba(11, 31, 59, 0.06)"/>
+          <rect x="12" y="12" width="64" height="48" rx="9" stroke="#0B1F3B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="12" y1="25" x2="76" y2="25" stroke="#0B1F3B" stroke-width="2.6" stroke-linecap="round"/>
+          <path d="M26 36L35 43L26 50" stroke="#0B1F3B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="41" y1="50" x2="56" y2="50" stroke="#38BDF8" stroke-width="3" stroke-linecap="round"/>
         </svg>
       `;
     case 'Script':
       return `
         <svg class="ws-card-art" width="76" height="62" viewBox="0 0 88 72" fill="none">
-          <!-- Tinte azul muy sutil -->
-          <rect x="12" y="12" width="64" height="48" rx="9" fill="rgba(30, 58, 138, 0.06)"/>
-          <!-- Marco lineal minimalista -->
-          <rect x="12" y="12" width="64" height="48" rx="9" stroke="#0B1F3B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <!-- Símbolo </> minimalista -->
-          <path d="M33 28L23 36L33 44" stroke="#0B1F3B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M55 28L65 36L55 44" stroke="#0B1F3B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <line x1="47" y1="25" x2="41" y2="47" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="round"/>
+          <rect x="12" y="12" width="64" height="48" rx="9" fill="rgba(11, 31, 59, 0.04)" stroke="#0B1F3B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M33 28L23 36L33 44" stroke="#0B1F3B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M55 28L65 36L55 44" stroke="#0B1F3B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="47" y1="25" x2="41" y2="47" stroke="#38BDF8" stroke-width="3" stroke-linecap="round"/>
         </svg>
       `;
     case 'Table':
       return `
         <svg class="ws-card-art" width="76" height="62" viewBox="0 0 88 72" fill="none">
-          <!-- Tinte sutil en la cabecera de la tabla -->
-          <path d="M12 20C12 15.6 15.6 12 20 12H68C72.4 12 76 15.6 76 20V26H12V20Z" fill="rgba(30, 58, 138, 0.14)"/>
-          <!-- Marco y grilla lineal limpia -->
-          <rect x="12" y="12" width="64" height="48" rx="9" stroke="#0B1F3B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <line x1="12" y1="26" x2="76" y2="26" stroke="#0B1F3B" stroke-width="3" stroke-linecap="round"/>
-          <line x1="12" y1="43" x2="76" y2="43" stroke="#0B1F3B" stroke-width="2.4" stroke-linecap="round" opacity="0.45"/>
-          <line x1="34" y1="26" x2="34" y2="60" stroke="#0B1F3B" stroke-width="2.4" stroke-linecap="round" opacity="0.45"/>
-          <line x1="56" y1="26" x2="56" y2="60" stroke="#0B1F3B" stroke-width="2.4" stroke-linecap="round" opacity="0.45"/>
+          <path d="M12 20C12 15.6 15.6 12 20 12H68C72.4 12 76 15.6 76 20V26H12V20Z" fill="rgba(11, 31, 59, 0.07)"/>
+          <rect x="12" y="12" width="64" height="48" rx="9" stroke="#0B1F3B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="12" y1="26" x2="76" y2="26" stroke="#0B1F3B" stroke-width="2.6" stroke-linecap="round"/>
+          <line x1="12" y1="43" x2="76" y2="43" stroke="#0B1F3B" stroke-width="2.2" stroke-linecap="round" opacity="0.4"/>
+          <line x1="34" y1="26" x2="34" y2="60" stroke="#0B1F3B" stroke-width="2.2" stroke-linecap="round" opacity="0.4"/>
+          <line x1="56" y1="26" x2="56" y2="60" stroke="#0B1F3B" stroke-width="2.2" stroke-linecap="round" opacity="0.4"/>
         </svg>
       `;
     case 'Excel':

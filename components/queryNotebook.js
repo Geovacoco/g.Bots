@@ -339,13 +339,13 @@ export function renderQueryNotebook(
     const cellTitle = cell.title || `Consulta ${idx + 1}`;
     const statusText = isRunning
       ? 'Ejecutando...'
-      : result && !result.error
+      : result && !result.error && !result.notice
         ? `✓ ${result.elapsed_ms ? `${result.elapsed_ms} ms` : 'OK'}`
         : '';
 
     const isGrouped = Boolean(cell.groupBy && cell.groupBy.column);
     const varsLabel =
-      cell.columns.length === 0 ? 'Variables: Todas' : `Variables (${cell.columns.length})`;
+      cell.columns.length === 0 ? 'Variables' : `Variables (${cell.columns.length})`;
     const filtersLabel =
       (cell.filters || []).length === 0 ? 'Filtros' : `Filtros (${cell.filters.length})`;
     const tabFnLabel = (cell.groupBy?.metricFn || 'Total').toUpperCase();
@@ -385,7 +385,7 @@ export function renderQueryNotebook(
             }
           </div>
           <div class="nb-widget-foot">
-            <button type="button" class="nb-min-link" data-clear-vars>Todas (*)</button>
+            <button type="button" class="nb-min-link" data-clear-vars>Limpiar</button>
             <button type="button" class="nb-mini-ok" data-close-pop>Listo</button>
           </div>
         </div>
@@ -394,7 +394,18 @@ export function renderQueryNotebook(
 
     let filterWidgetHtml = '';
     if (pop === 'filter') {
-      const baseFilterPool = cell.columns.length > 0 ? cell.columns : cols;
+      if (cell.columns.length === 0) {
+        filterWidgetHtml = `
+          <div class="nb-widget-popover nb-widget-filter" data-widget-popover>
+            <div class="nb-widget-note">Primero selecciona al menos una variable en <strong>Variables</strong> para poder filtrar.</div>
+            <div class="nb-widget-foot">
+              <button type="button" class="nb-min-link" data-close-pop>Cerrar</button>
+              <button type="button" class="nb-mini-ok" data-open-pop="vars">Elegir variables</button>
+            </div>
+          </div>
+        `;
+      } else {
+      const baseFilterPool = cell.columns;
       const filterCols = filterAndPrioritizeCols(baseFilterPool, cell.columns, state.filterSearch);
       const selectedFilterCol =
         state.filterDraftCol && filterCols.includes(state.filterDraftCol)
@@ -514,12 +525,24 @@ export function renderQueryNotebook(
           </form>
         </div>
       `;
+      }
     }
 
     let groupWidgetHtml = '';
     if (pop === 'group') {
-      // Tabulate consume SOLO las variables seleccionadas en Variables (o todas si no elegiste ninguna)
-      const baseGroupPool = cell.columns.length > 0 ? cell.columns : cols;
+      if (cell.columns.length === 0) {
+        groupWidgetHtml = `
+          <div class="nb-widget-popover nb-widget-group" data-widget-popover>
+            <div class="nb-widget-note">Primero selecciona al menos una variable en <strong>Variables</strong> para configurar Tabulate.</div>
+            <div class="nb-widget-foot">
+              <button type="button" class="nb-min-link" data-close-pop>Cerrar</button>
+              <button type="button" class="nb-mini-ok" data-open-pop="vars">Elegir variables</button>
+            </div>
+          </div>
+        `;
+      } else {
+      // Tabulate consume SOLO las variables seleccionadas en Variables
+      const baseGroupPool = cell.columns;
       const groupCols = filterAndPrioritizeCols(baseGroupPool, cell.columns, '');
       const rowOptions = [...groupCols, ...(groupCols.includes('time') ? [] : ['time'])];
       const selectedRowCol =
@@ -675,6 +698,7 @@ export function renderQueryNotebook(
           </form>
         </div>
       `;
+      }
     }
 
     const activeSurveyForWeight = cell.source?.survey || lakeTables[0]?.survey || '';
@@ -724,7 +748,17 @@ export function renderQueryNotebook(
 
     let outputHtml = '';
     if (result) {
-      if (result.error) {
+      if (result.notice) {
+        outputHtml = `
+          <div class="nb-cell-output">
+            <div class="nb-cell-notice">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+              <span>${escapeHtml(result.notice)}</span>
+              <button type="button" class="nb-notice-cta" data-open-pop="vars">Elegir variables</button>
+            </div>
+          </div>
+        `;
+      } else if (result.error) {
         outputHtml = `<div class="nb-cell-output"><div class="ws-run-error">${escapeHtml(result.error)}</div></div>`;
       } else {
         outputHtml = `
@@ -746,6 +780,59 @@ export function renderQueryNotebook(
     const surveysList = [...new Set(lakeTables.map((t) => t.survey))];
     const activeSurvey = cell.source?.survey || surveysList[0] || '';
     const tablesInSurvey = lakeTables.filter((t) => t.survey === activeSurvey);
+    const activeTableObj =
+      tablesInSurvey.find((t) => t.viewName === cell.source?.viewName) || tablesInSurvey[0] || null;
+    const activeTableLabel = activeTableObj?.table || cell.source?.table || 'Sin tablas';
+
+    let surveyWidgetHtml = '';
+    if (pop === 'survey') {
+      surveyWidgetHtml = `
+        <div class="nb-widget-popover nb-widget-vars" data-widget-popover style="min-width:190px;">
+          <div class="nb-widget-note">Encuesta del Survey Lake</div>
+          <div class="nb-widget-list">
+            ${
+              surveysList.length === 0
+                ? `<span class="nb-inline-muted" style="padding:0.35rem;">Sin encuestas</span>`
+                : surveysList
+                    .map(
+                      (s) => `
+                  <label class="nb-var-check-item ${s === activeSurvey ? 'is-on' : ''}">
+                    <input type="radio" name="survey-pick-${cell.id}" data-pick-survey-item="${escapeHtml(s)}" ${s === activeSurvey ? 'checked' : ''} />
+                    <span title="${escapeHtml(s)}">${escapeHtml(s)}</span>
+                  </label>
+                `
+                    )
+                    .join('')
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    let tableWidgetHtml = '';
+    if (pop === 'table') {
+      tableWidgetHtml = `
+        <div class="nb-widget-popover nb-widget-vars" data-widget-popover style="min-width:230px;">
+          <div class="nb-widget-note">Tablas en ${escapeHtml(activeSurvey || 'encuesta')}</div>
+          <div class="nb-widget-list">
+            ${
+              tablesInSurvey.length === 0
+                ? `<span class="nb-inline-muted" style="padding:0.35rem;">Sin tablas</span>`
+                : tablesInSurvey
+                    .map(
+                      (t) => `
+                  <label class="nb-var-check-item ${t.viewName === cell.source?.viewName ? 'is-on' : ''}">
+                    <input type="radio" name="table-pick-${cell.id}" data-pick-table-item="${escapeHtml(t.viewName)}" ${t.viewName === cell.source?.viewName ? 'checked' : ''} />
+                    <span title="${escapeHtml(t.table)}">${escapeHtml(t.table)}</span>
+                  </label>
+                `
+                    )
+                    .join('')
+            }
+          </div>
+        </div>
+      `;
+    }
 
     return `
       <div class="nb-db-row ${isActiveCell ? 'is-active' : ''}" data-cell-id="${cell.id}">
@@ -792,34 +879,24 @@ export function renderQueryNotebook(
             </div>
           </div>
 
-          <!-- Cuerpo minimalista de 1 sola fila con Widgets separados: Encuesta -> Tabla -> Variables -> Filtros -> Agrupar -->
+          <!-- Cuerpo minimalista de 1 sola fila con Widgets uniformes: Encuesta -> Tabla -> Variables -> Filtros -> Tabulate -->
           <div class="nb-db-body">
             <div class="nb-widget-bar">
-              <select class="nb-table-picker nb-survey-picker" data-pick-survey aria-label="Encuesta" title="Encuesta">
-                ${
-                  surveysList.length === 0
-                    ? `<option value="">Sin encuestas</option>`
-                    : surveysList
-                        .map(
-                          (s) =>
-                            `<option value="${escapeHtml(s)}" ${s === activeSurvey ? 'selected' : ''}>${escapeHtml(s)}</option>`
-                        )
-                        .join('')
-                }
-              </select>
+              <div class="nb-widget-anchor">
+                <button type="button" class="nb-widget-trigger ${activeSurvey ? 'has-value' : ''} ${pop === 'survey' ? 'is-open' : ''}" data-open-pop="survey" title="Encuesta">
+                  <span>${escapeHtml(activeSurvey || 'Encuesta')}</span>
+                  <span class="nb-caret">▾</span>
+                </button>
+                ${surveyWidgetHtml}
+              </div>
 
-              <select class="nb-table-picker" data-pick-source aria-label="Tabla" title="Tabla">
-                ${
-                  tablesInSurvey.length === 0
-                    ? `<option value="">Sin tablas</option>`
-                    : tablesInSurvey
-                        .map(
-                          (t) =>
-                            `<option value="${escapeHtml(t.viewName)}" ${t.viewName === cell.source?.viewName ? 'selected' : ''}>${escapeHtml(t.table)}</option>`
-                        )
-                        .join('')
-                }
-              </select>
+              <div class="nb-widget-anchor">
+                <button type="button" class="nb-widget-trigger ${activeTableObj ? 'has-value' : ''} ${pop === 'table' ? 'is-open' : ''}" data-open-pop="table" title="Tabla">
+                  <span>${escapeHtml(activeTableLabel)}</span>
+                  <span class="nb-caret">▾</span>
+                </button>
+                ${tableWidgetHtml}
+              </div>
 
               <div class="nb-widget-anchor">
                 <button type="button" class="nb-widget-trigger ${cell.columns.length > 0 ? 'has-value' : ''} ${pop === 'vars' ? 'is-open' : ''}" data-open-pop="vars" title="Seleccionar variables activas de la celda">
@@ -975,9 +1052,10 @@ export function renderQueryNotebook(
           state.config
         );
       } else {
-        if (!onRunSql) return;
-        const sql = compileCellToSql(cell);
-        res = await onRunSql(sql, state.config);
+        state.resultsByCell.set(cell.id, {
+          notice: 'Selecciona al menos una variable para ejecutar esta consulta.'
+        });
+        return;
       }
       state.resultsByCell.set(cell.id, res);
     } catch (err) {
@@ -1066,39 +1144,43 @@ export function renderQueryNotebook(
         render();
       });
 
-      cellEl.querySelector('[data-pick-survey]')?.addEventListener('change', async (e) => {
-        const survey = e.target.value;
-        const firstTable = lakeTables.find((t) => t.survey === survey);
-        cell.source = {
-          survey,
-          table: firstTable?.table || '',
-          viewName: firstTable?.viewName || '',
-          limit: cell.source?.limit || 100
-        };
-        cell.columns = [];
-        cell.filters = [];
-        cell.groupBy = null;
-        state.openPopover = null;
-        if (firstTable?.viewName) await ensureColumns(firstTable.viewName);
-        await ensureSurveyWeight(survey);
-        render();
+      cellEl.querySelectorAll('[data-pick-survey-item]').forEach((radio) => {
+        radio.addEventListener('change', async () => {
+          const survey = radio.dataset.pickSurveyItem;
+          const firstTable = lakeTables.find((t) => t.survey === survey);
+          cell.source = {
+            survey,
+            table: firstTable?.table || '',
+            viewName: firstTable?.viewName || '',
+            limit: cell.source?.limit || 100
+          };
+          cell.columns = [];
+          cell.filters = [];
+          cell.groupBy = null;
+          state.openPopover = null;
+          if (firstTable?.viewName) await ensureColumns(firstTable.viewName);
+          await ensureSurveyWeight(survey);
+          render();
+        });
       });
 
-      cellEl.querySelector('[data-pick-source]')?.addEventListener('change', async (e) => {
-        const viewName = e.target.value;
-        const match = lakeTables.find((t) => t.viewName === viewName);
-        cell.source = {
-          survey: match?.survey || '',
-          table: match?.table || '',
-          viewName,
-          limit: cell.source?.limit || 100
-        };
-        cell.columns = [];
-        cell.filters = [];
-        cell.groupBy = null;
-        state.openPopover = null;
-        await ensureColumns(viewName);
-        render();
+      cellEl.querySelectorAll('[data-pick-table-item]').forEach((radio) => {
+        radio.addEventListener('change', async () => {
+          const viewName = radio.dataset.pickTableItem;
+          const match = lakeTables.find((t) => t.viewName === viewName);
+          cell.source = {
+            survey: match?.survey || '',
+            table: match?.table || '',
+            viewName,
+            limit: cell.source?.limit || 100
+          };
+          cell.columns = [];
+          cell.filters = [];
+          cell.groupBy = null;
+          state.openPopover = null;
+          await ensureColumns(viewName);
+          render();
+        });
       });
 
       cellEl.querySelector('[data-cell-limit]')?.addEventListener('change', (e) => {

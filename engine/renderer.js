@@ -23,14 +23,45 @@ export async function bootRenderingEngine({ routes, mountSelector }) {
   }
 
   let activeModal = null;
+  let currentLayer = null;
 
-  async function renderCurrentLayer() {
+  function resolveTargetLayer() {
+    const path = window.location.pathname || '/';
+    const hash = window.location.hash || '';
+    if (path.startsWith('/workspace')) {
+      return 'workspace';
+    }
+    // Redirect legacy #/workspace URLs cleanly to /workspace
+    if (/^#(?:\/?workspace|top\/workspace)(?:\/.*)?$/i.test(hash)) {
+      window.history.replaceState(null, '', '/workspace');
+      return 'workspace';
+    }
+    return 'landing';
+  }
+
+  function navigateTo(pathname) {
+    if (window.location.pathname !== pathname || window.location.hash) {
+      window.history.pushState(null, '', pathname);
+    }
+    renderCurrentLayer().catch((err) => console.error('[GeoBots Engine]', err));
+  }
+
+  async function renderCurrentLayer({ force = false } = {}) {
+    const targetLayer = resolveTargetLayer();
+    if (!force && targetLayer === currentLayer) {
+      if (window.location.hash === '#top') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      return;
+    }
+    currentLayer = targetLayer;
+
     if (activeModal) {
       activeModal.destroy();
       activeModal = null;
     }
 
-    const isWorkspaceRoute = window.location.hash.startsWith('#/workspace');
+    const isWorkspaceRoute = targetLayer === 'workspace';
     const dataUrl = isWorkspaceRoute ? routes.workspace : routes.landing;
     const sessionUser = getStoredSession();
 
@@ -72,7 +103,8 @@ export async function bootRenderingEngine({ routes, mountSelector }) {
     }
 
     // 1. Cargar e inyectar Design Tokens
-    const themeResponse = await fetch(pageData.themeRef);
+    const themeUrl = String(pageData.themeRef || '/data/theme.tokens.json').replace(/^\.\//, '/');
+    const themeResponse = await fetch(themeUrl);
     if (!themeResponse.ok) {
       throw new Error(`No se pudo cargar los tokens de tema (${pageData.themeRef}).`);
     }
@@ -114,7 +146,7 @@ export async function bootRenderingEngine({ routes, mountSelector }) {
       activeModal = mountSignInModal(pageData.authModal, document.body, {
         onSignIn: ({ email }) => {
           saveStoredSession({ email });
-          window.location.hash = '#/workspace';
+          navigateTo('/workspace');
         }
       });
     }
@@ -126,7 +158,7 @@ export async function bootRenderingEngine({ routes, mountSelector }) {
 
     actions.on('sign-out', () => {
       clearStoredSession();
-      window.location.hash = '#/';
+      navigateTo('/');
     });
 
     actions.on('select-tab', ({ target }) => {
@@ -165,11 +197,15 @@ export async function bootRenderingEngine({ routes, mountSelector }) {
     });
   }
 
+  window.addEventListener('popstate', () => {
+    renderCurrentLayer().catch((err) => console.error('[GeoBots Engine]', err));
+  });
+
   window.addEventListener('hashchange', () => {
     renderCurrentLayer().catch((err) => console.error('[GeoBots Engine]', err));
   });
 
-  await renderCurrentLayer();
+  await renderCurrentLayer({ force: true });
 }
 
 function getStoredSession() {

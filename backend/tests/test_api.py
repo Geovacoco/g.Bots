@@ -40,6 +40,10 @@ def test_health_and_static_frontend(client):
     assert html.status_code == 200
     assert "GeoBots" in html.text
 
+    ws_html = tc.get("/workspace")
+    assert ws_html.status_code == 200
+    assert "GeoBots" in ws_html.text
+
 
 def test_workspace_returns_default_surveys_and_catalog(client):
     tc, _, lake = client
@@ -293,4 +297,50 @@ def test_creating_folder_and_notebook_is_zero_duckdb(client):
     assert nb_resp.json()["preview"]["kind"] == "notebook"
 
     # Creating folders and notebooks must NEVER initialize DuckDB / LakeEngine
+    assert lake._engine is None
+
+
+def test_nested_subfolders_create_list_and_recursive_delete(client):
+    tc, _, lake = client
+
+    # Create parent folder
+    parent_resp = tc.post("/api/workspace/folders", json={"name": "Proyecto_A"})
+    assert parent_resp.status_code == 201
+    parent_id = parent_resp.json()["id"]
+
+    # Create nested subfolder inside Proyecto_A
+    child_resp = tc.post(
+        "/api/workspace/folders",
+        json={"name": "Sub_B", "parent_id": parent_id},
+    )
+    assert child_resp.status_code == 201
+    child = child_resp.json()
+    assert child["parentId"] == parent_id
+
+    # Root workspace must show Proyecto_A, NOT Sub_B
+    ws = tc.get("/api/workspace").json()
+    root_ids = [f["id"] for f in ws["sections"][0]["props"]["folders"]]
+    assert parent_id in root_ids
+    assert child["id"] not in root_ids
+
+    # Opening Proyecto_A must list Sub_B as a Folder item
+    parent_items = tc.get(f"/api/workspace/folders/{parent_id}/items").json()["items"]
+    assert any(it["id"] == child["id"] and it["type"] == "Folder" for it in parent_items)
+
+    # Creating a Notebook inside Sub_B writes it into Proyecto_A/Sub_B on disk
+    nb_resp = tc.post(
+        f"/api/workspace/folders/{child['id']}/files",
+        json={"name": "nb_sub.gbnb", "type": "Notebook"},
+    )
+    assert nb_resp.status_code == 201
+    disk_path = Path(nb_resp.json()["diskPath"])
+    assert disk_path.exists()
+    assert disk_path.parent.name == "Sub_B"
+    assert disk_path.parent.parent.name == "Proyecto_A"
+
+    # Deleting Proyecto_A recursively removes Sub_B and its notebook
+    del_resp = tc.delete(f"/api/workspace/folders/{parent_id}")
+    assert del_resp.status_code == 200
+    assert del_resp.json()["removed_files"] == 1
+    assert not disk_path.exists()
     assert lake._engine is None

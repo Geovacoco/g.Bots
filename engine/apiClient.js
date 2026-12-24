@@ -32,10 +32,10 @@ export const workspaceApi = {
     return requestJson(`/api/workspace/files/${encodeURIComponent(fileId)}/preview`);
   },
 
-  createFolder({ name, owner, description }) {
+  createFolder({ name, owner, description, parent_id = null }) {
     return requestJson('/api/workspace/folders', {
       method: 'POST',
-      body: JSON.stringify({ name, owner, description })
+      body: JSON.stringify({ name, owner, description, parent_id })
     });
   },
 

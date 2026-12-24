@@ -22,6 +22,7 @@ class CreateFolderRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     owner: str = "geovacoco@gmail.com"
     description: Optional[str] = None
+    parent_id: Optional[str] = None
 
 
 class CreateFileRequest(BaseModel):
@@ -178,11 +179,17 @@ def create_app(
 
     @app.post("/api/workspace/folders", status_code=201)
     def create_folder(req: CreateFolderRequest):
-        return store.create_folder(
-            name=req.name,
-            owner=req.owner,
-            description=req.description,
-        )
+        try:
+            return store.create_folder(
+                name=req.name,
+                owner=req.owner,
+                description=req.description,
+                parent_id=req.parent_id,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.patch("/api/workspace/folders/{folder_id}/rename")
     def rename_folder(folder_id: str, req: RenameRequest):
@@ -396,7 +403,12 @@ def create_app(
         except LAKE_ERRORS as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    # ── Serve Frontend Static Files ──────────────────────────────
+    # ── Serve Frontend SPA & Static Files ────────────────────────
+    @app.get("/workspace")
+    @app.get("/workspace/{full_path:path}")
+    def serve_workspace_spa(full_path: str = ""):
+        return FileResponse(path=FRONTEND_ROOT / "index.html")
+
     app.mount("/", StaticFiles(directory=str(FRONTEND_ROOT), html=True), name="frontend")
     return app
 

@@ -89,6 +89,20 @@ class WorkspaceStore:
             encoding="utf-8",
         )
 
+    def _folder_rel_segments(self, folder_id: str) -> list[str]:
+        """Return nested slug segments from storage_root down to folder_id."""
+        by_id = {f["id"]: f for f in self._meta.get("folders", [])}
+        segments: list[str] = []
+        visited: set[str] = set()
+        curr = folder_id
+        while curr and curr in by_id and curr not in visited:
+            visited.add(curr)
+            rec = by_id[curr]
+            segments.append(rec.get("slug") or sanitize_slug(rec["name"]))
+            curr = rec.get("parent_id")
+        segments.reverse()
+        return segments
+
     def _folder_dir(self, folder_id: str, folder_name: str) -> Path:
         if folder_id.startswith("folder-survey-"):
             survey = folder_id.removeprefix("folder-survey-")
@@ -96,9 +110,33 @@ class WorkspaceStore:
         elif folder_id == "folder-lake-catalog":
             d = self.storage_root / "catalogo_lake"
         else:
-            d = self.storage_root / sanitize_slug(folder_name)
+            segments = self._folder_rel_segments(folder_id)
+            d = self.storage_root.joinpath(*segments) if segments else (self.storage_root / sanitize_slug(folder_name))
         d.mkdir(parents=True, exist_ok=True)
         return d
+
+    def _serialize_user_folder(
+        self,
+        uf: dict[str, Any],
+        favorites: set[str],
+        children_count: int,
+    ) -> dict[str, Any]:
+        fid = uf["id"]
+        return {
+            "id": fid,
+            "name": uf["name"],
+            "type": "Folder",
+            "owner": uf.get("owner", "geovacoco@gmail.com"),
+            "roleLabel": "Owner",
+            "relativeTime": _relative_time(uf.get("updated_at") or uf.get("created_at")),
+            "favorite": fid in favorites,
+            "source": "workspace",
+            "parentId": uf.get("parent_id"),
+            "loaded": False,
+            "childrenCount": children_count,
+            "description": uf.get("description", ""),
+            "children": [],
+        }
 
     def _build_file_preview(self, rec: dict[str, Any]) -> dict[str, Any]:
         fpath = self.storage_root / rec["rel_path"]
@@ -240,32 +278,24 @@ class WorkspaceStore:
                     }
                 )
 
-        # 2. User-created Workspace folders (metadata only — files load on click)
+        # 2. User-created root Workspace folders (subfolders load inside their parent)
+        child_folder_counts: dict[str, int] = {}
         for uf in user_folders:
+            pid = uf.get("parent_id")
+            if pid:
+                child_folder_counts[pid] = child_folder_counts.get(pid, 0) + 1
+
+        root_user_folders = [uf for uf in user_folders if not uf.get("parent_id")]
+        for uf in root_user_folders:
             fid = uf["id"]
-            c_count = file_counts_by_folder.get(fid, 0)
-            folders.append(
-                {
-                    "id": fid,
-                    "name": uf["name"],
-                    "type": "Folder",
-                    "owner": uf.get("owner", "geovacoco@gmail.com"),
-                    "roleLabel": "Owner",
-                    "relativeTime": _relative_time(uf.get("updated_at") or uf.get("created_at")),
-                    "favorite": fid in favorites,
-                    "source": "workspace",
-                    "loaded": False,
-                    "childrenCount": c_count,
-                    "description": uf.get("description", ""),
-                    "children": [],
-                }
-            )
+            c_count = file_counts_by_folder.get(fid, 0) + child_folder_counts.get(fid, 0)
+            folders.append(self._serialize_user_folder(uf, favorites, c_count))
 
         ws_section = base["sections"][0]
         ws_section["props"]["folders"] = folders
         ws_section["props"]["navCounts"] = {
             "survey-lake": lake_folder_count,
-            "workspace": len(user_folders),
+            "workspace": len(root_user_folders),
             "documents": doc_count,
             "favorites": len(favorites),
         }
@@ -399,17 +429,27 @@ class WorkspaceStore:
 
             return {"folderId": folder_id, "items": items}
 
-        # Case 3: User-created Workspace folder (lightweight metadata, previews load on click)
+        # Case 3: User-created Workspace folder (direct subfolders + files, previews load on click)
         folder_rec = next((f for f in user_folders if f["id"] == folder_id), None)
         if folder_rec is None:
             raise KeyError(f"Carpeta no encontrada: {folder_id}")
+
+        subfolders = []
+        for sf in user_folders:
+            if sf.get("parent_id") != folder_id:
+                continue
+            sf_id = sf["id"]
+            sf_count = sum(1 for f in user_files if f["folder_id"] == sf_id) + sum(
+                1 for other in user_folders if other.get("parent_id") == sf_id
+            )
+            subfolders.append(self._serialize_user_folder(sf, favorites, sf_count))
 
         folder_files = [
             self._serialize_user_file(f, favorites, include_preview=False, parent_folder_name=folder_rec["name"])
             for f in user_files
             if f["folder_id"] == folder_id
         ]
-        return {"folderId": folder_id, "items": folder_files}
+        return {"folderId": folder_id, "items": [*subfolders, *folder_files]}
 
     def get_file_preview(self, file_id: str) -> dict[str, Any]:
         """Read and return the real preview for a single user file on demand."""
@@ -542,6 +582,7 @@ class WorkspaceStore:
         name: str,
         owner: str = "geovacoco@gmail.com",
         description: Optional[str] = None,
+        parent_id: Optional[str] = None,
     ) -> dict[str, Any]:
         clean_name = name.strip() or "Nueva_Carpeta"
         now = datetime.now().isoformat(timespec="seconds")
@@ -549,12 +590,32 @@ class WorkspaceStore:
         slug = sanitize_slug(clean_name)
 
         with self._lock:
-            target_dir = self.storage_root / slug
+            if parent_id:
+                if parent_id.startswith("folder-survey-") or parent_id == "folder-lake-catalog":
+                    raise PermissionError("No se pueden crear subcarpetas dentro del Survey Lake o Catálogo.")
+                parent_rec = next((f for f in self._meta["folders"] if f["id"] == parent_id), None)
+                if parent_rec is None:
+                    raise KeyError(f"Carpeta padre no encontrada: {parent_id}")
+                parent_segments = self._folder_rel_segments(parent_id)
+                parent_dir = self.storage_root.joinpath(*parent_segments)
+            else:
+                parent_dir = self.storage_root
+
+            # Avoid slug collision among siblings
+            target_dir = parent_dir / slug
+            if target_dir.exists() and any(
+                f.get("parent_id") == parent_id and (f.get("slug") or sanitize_slug(f["name"])) == slug
+                for f in self._meta["folders"]
+            ):
+                slug = f"{slug}_{int(time.time()) % 10000}"
+                target_dir = parent_dir / slug
+
             target_dir.mkdir(parents=True, exist_ok=True)
             rec = {
                 "id": folder_id,
                 "name": clean_name,
                 "slug": slug,
+                "parent_id": parent_id,
                 "owner": owner,
                 "description": description or f'Carpeta de proyecto "{clean_name}" en GeoBots Survey Lake.',
                 "created_at": now,
@@ -572,6 +633,7 @@ class WorkspaceStore:
             "relativeTime": "just now",
             "favorite": False,
             "source": "workspace",
+            "parentId": parent_id,
             "loaded": True,
             "childrenCount": 0,
             "description": rec["description"],
@@ -807,7 +869,7 @@ class WorkspaceStore:
         return True
 
     def delete_folder(self, folder_id: str) -> dict[str, Any]:
-        """Delete a user-created folder and all its files from disk and metadata."""
+        """Delete a user-created folder, its descendant subfolders, and all files from disk and metadata."""
         if folder_id.startswith("folder-survey-") or folder_id == "folder-lake-catalog":
             raise PermissionError("Las carpetas del Survey Lake y del Catálogo son de solo lectura y no se pueden eliminar.")
 
@@ -816,7 +878,17 @@ class WorkspaceStore:
             if folder_rec is None:
                 raise KeyError(f"Carpeta no encontrada: {folder_id}")
 
-            child_files = [f for f in self._meta["files"] if f["folder_id"] == folder_id]
+            # Collect folder_id and all descendant subfolder IDs
+            removed_folder_ids: set[str] = {folder_id}
+            changed = True
+            while changed:
+                changed = False
+                for f in self._meta["folders"]:
+                    if f.get("parent_id") in removed_folder_ids and f["id"] not in removed_folder_ids:
+                        removed_folder_ids.add(f["id"])
+                        changed = True
+
+            child_files = [f for f in self._meta["files"] if f["folder_id"] in removed_folder_ids]
             removed_file_ids = {f["id"] for f in child_files}
 
             # Delete child files on disk
@@ -826,9 +898,9 @@ class WorkspaceStore:
                 if str(fpath).startswith(str(storage_resolved)) and fpath.exists():
                     fpath.unlink()
 
-            # Delete the folder directory on disk if inside storage_root
-            slug = folder_rec.get("slug") or sanitize_slug(folder_rec["name"])
-            folder_dir = (self.storage_root / slug).resolve()
+            # Delete the folder directory (and nested subdirs) on disk if inside storage_root
+            segments = self._folder_rel_segments(folder_id)
+            folder_dir = self.storage_root.joinpath(*segments).resolve() if segments else storage_resolved
             if (
                 folder_dir != storage_resolved
                 and str(folder_dir).startswith(str(storage_resolved))
@@ -838,11 +910,11 @@ class WorkspaceStore:
                 shutil.rmtree(folder_dir)
 
             # Clean metadata
-            self._meta["folders"] = [f for f in self._meta["folders"] if f["id"] != folder_id]
-            self._meta["files"] = [f for f in self._meta["files"] if f["folder_id"] != folder_id]
+            self._meta["folders"] = [f for f in self._meta["folders"] if f["id"] not in removed_folder_ids]
+            self._meta["files"] = [f for f in self._meta["files"] if f["folder_id"] not in removed_folder_ids]
             self._meta["favorites"] = [
                 fid for fid in self._meta.get("favorites", [])
-                if fid != folder_id and fid not in removed_file_ids
+                if fid not in removed_folder_ids and fid not in removed_file_ids
             ]
             self._save_meta()
 

@@ -4,21 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>GeoBots — Survey Lake &amp; Workspace</title>
-    <link rel="icon" type="image/svg+xml" href="./source/favicon.svg" />
-    <link rel="stylesheet" href="./styles/main.css" />
-    <link rel="stylesheet" href="./styles/workspace.css" />
+    <link rel="icon" type="image/svg+xml" href="/source/favicon.svg" />
+    <link rel="stylesheet" href="/styles/main.css" />
+    <link rel="stylesheet" href="/styles/workspace.css" />
   </head>
   <body>
     <div id="app" aria-live="polite"></div>
 
     <script type="module">
-      import { bootRenderingEngine } from './engine/renderer.js';
+      import { bootRenderingEngine } from '/engine/renderer.js';
 
       bootRenderingEngine({
         routes: {
-          landing: './data/landing.data.json',
+          landing: '/data/landing.data.json',
           workspace: '/api/workspace',
-          workspaceFallback: './data/workspace.data.json'
+          workspaceFallback: '/data/workspace.data.json'
         },
         mountSelector: '#app'
       }).catch((err) => {

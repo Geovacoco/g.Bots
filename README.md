@@ -79,7 +79,7 @@ backend\.venv\Scripts\pip.exe install -e C:\dev\survey-lake
 
 ### URLs locales
 - Landing: `http://127.0.0.1:8000/`
-- Workspace: `http://127.0.0.1:8000/#/workspace`
+- Workspace: `http://127.0.0.1:8000/workspace`
 - Documentación OpenAPI (Swagger): `http://127.0.0.1:8000/docs`
 
 ## Pruebas
