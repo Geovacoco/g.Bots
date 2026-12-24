@@ -276,3 +276,21 @@ def test_create_folder_and_all_five_file_types(client):
     assert tc.delete("/api/workspace/folders/folder-survey-GEIH").status_code == 403
     assert tc.delete("/api/workspace/folders/folder-lake-catalog").status_code == 403
     assert tc.delete("/api/workspace/folders/folder-does-not-exist").status_code == 404
+
+
+def test_creating_folder_and_notebook_is_zero_duckdb(client):
+    tc, _, lake = client
+
+    f_resp = tc.post("/api/workspace/folders", json={"name": "Rapida"})
+    assert f_resp.status_code == 201
+    folder_id = f_resp.json()["id"]
+
+    nb_resp = tc.post(
+        f"/api/workspace/folders/{folder_id}/files",
+        json={"name": "nb_rapido.gbnb", "type": "Notebook"},
+    )
+    assert nb_resp.status_code == 201
+    assert nb_resp.json()["preview"]["kind"] == "notebook"
+
+    # Creating folders and notebooks must NEVER initialize DuckDB / LakeEngine
+    assert lake._engine is None

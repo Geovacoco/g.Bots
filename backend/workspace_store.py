@@ -595,25 +595,24 @@ class WorkspaceStore:
         lake_service: LakeService,
         survey_hint: Optional[str],
     ) -> tuple[list[str], list[list[Any]], str]:
-        """Fetch real default data from C:\\datos\\lake when creating Table/Excel/Word without custom rows."""
-        overview = lake_service.get_catalog_overview()
-        if overview.get("available") and overview.get("surveys"):
-            survey = survey_hint or overview["surveys"][0]["name"]
-            # Try a fast summary from manifest / survey tables
-            s_obj = next((s for s in overview["surveys"] if s["name"] == survey), overview["surveys"][0])
+        """Fetch real default data from manifest.json (zero DuckDB) when creating Table/Excel/Word without custom rows."""
+        fast_root = lake_service.list_root_surveys_fast()
+        if fast_root.get("available") and fast_root.get("surveys"):
+            survey = survey_hint or fast_root["surveys"][0]["name"]
+            tables = lake_service.list_survey_tables_fast(survey)
             cols = ["Encuesta", "Tabla", "Vista SQL", "Particiones", "Filas", "Cobertura"]
             rows = [
                 [
-                    s_obj["name"],
+                    survey,
                     t["name"],
                     t["view_name"],
                     t["partitions"],
                     t["total_rows"],
                     t["months_range"],
                 ]
-                for t in s_obj.get("tables", [])
+                for t in tables
             ]
-            return cols, rows, f"Catálogo {s_obj['name']} ({overview['lake_root']})"
+            return cols, rows, f"Catálogo {survey} ({fast_root['lake_root']})"
         return (
             ["id", "encuesta", "periodo", "estado"],
             [["001", "GEIH", "2026-01", "Sin conexión al lake"]],
@@ -649,9 +648,12 @@ class WorkspaceStore:
             safe_name = target_path.name
 
         rel_path = target_path.relative_to(self.storage_root).as_posix()
-        default_survey = survey_hint or (
-            lake_service.list_surveys()[0] if lake_service.available and lake_service.list_surveys() else "GEIH"
-        )
+        if survey_hint:
+            default_survey = survey_hint
+        else:
+            fast_root = lake_service.list_root_surveys_fast()
+            fast_surveys = fast_root.get("surveys") or []
+            default_survey = fast_surveys[0]["name"] if fast_surveys else "GEIH"
 
         # Generate the real file on disk
         if file_type == "Notebook":
