@@ -1157,6 +1157,9 @@ export function renderQueryNotebook(
           cell.columns = [];
           cell.filters = [];
           cell.groupBy = null;
+          cell.weightMode = 'default';
+          cell.weightColumn = '';
+          state.resultsByCell.delete(cell.id);
           state.openPopover = null;
           if (firstTable?.viewName) await ensureColumns(firstTable.viewName);
           await ensureSurveyWeight(survey);
@@ -1177,6 +1180,7 @@ export function renderQueryNotebook(
           cell.columns = [];
           cell.filters = [];
           cell.groupBy = null;
+          state.resultsByCell.delete(cell.id);
           state.openPopover = null;
           await ensureColumns(viewName);
           render();
