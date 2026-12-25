@@ -5,7 +5,7 @@
  */
 export function renderBrandLogoMarkup({ size = 'md', showWordmark = true } = {}) {
   return `
-    <span class="gb-logo gb-logo--${size}" aria-label="GeoBots">
+    <span class="gb-logo gb-logo--${size}" aria-label="G.bots">
       <svg
         class="gb-logo-mark"
         width="48"
@@ -20,7 +20,7 @@ export function renderBrandLogoMarkup({ size = 'md', showWordmark = true } = {})
           d="M36 66C22.7 66 12 56.2 12 44C12 33.4 20.1 24.5 30.8 22.4C35.2 12.6 46.6 6 60 6C73.4 6 84.8 12.6 89.2 22.4C99.9 24.5 108 33.4 108 44C108 56.2 97.3 66 84 66C76.2 71.5 68.4 74 60 74C51.6 74 43.8 71.5 36 66Z"
           fill="#FFFFFF"
           stroke="var(--color-navy)"
-          stroke-width="6.5"
+          stroke-width="5"
           stroke-linejoin="round"
         />
         <!-- Nube interior coral -->
@@ -34,7 +34,7 @@ export function renderBrandLogoMarkup({ size = 'md', showWordmark = true } = {})
       </svg>
       ${
         showWordmark
-          ? `<span class="gb-logo-wordmark"><span class="gb-logo-geo">Geo</span><span class="gb-logo-bots">Bots</span></span>`
+          ? `<span class="gb-logo-wordmark"><span class="gb-logo-geo">G</span><span class="gb-logo-dot">.</span><span class="gb-logo-bots">bots</span></span>`
           : ''
       }
     </span>

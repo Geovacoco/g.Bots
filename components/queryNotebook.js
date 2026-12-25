@@ -166,6 +166,7 @@ export function renderQueryNotebook(
     config,
     activeCellId: config.cells[0]?.id || null,
     columnsByView: new Map(),
+    columnMetaByView: new Map(),
     weightBySurvey: new Map(),
     distinctValuesCache: new Map(), // key: `${viewName}::${col}` -> string[]
     loadingDistinctKey: null,
@@ -183,7 +184,9 @@ export function renderQueryNotebook(
     groupDraftCol: '',
     groupDraftColsDim: null, // null = not modified yet, '' = Ninguna, 'time' or colName
     groupDraftVar: null,
-    groupOpenSub: null, // 'rows' | 'cols' | 'var' | null
+    groupDraftFn: null,
+    groupDraftPeriodo: null,
+    groupOpenSub: null, // 'rows' | 'cols' | 'var' | 'fn' | 'periodo' | null
     widgetListScrollTop: 0,
     saving: false
   };
@@ -281,9 +284,12 @@ export function renderQueryNotebook(
 
     if (isLive && match && onFetchSchema) {
       try {
-        const cols = await onFetchSchema(match);
+        const res = await onFetchSchema(match);
+        const cols = Array.isArray(res) ? res : Array.isArray(res?.columns) ? res.columns : [];
+        const colMeta = !Array.isArray(res) && res?.columnMeta ? res.columnMeta : {};
         match.columns = cols;
         state.columnsByView.set(viewName, cols);
+        state.columnMetaByView.set(viewName, colMeta);
         render();
         return cols;
       } catch {
@@ -333,6 +339,7 @@ export function renderQueryNotebook(
     const isRunning = state.runningCellIds.has(cell.id);
     const result = state.resultsByCell.get(cell.id);
     const cols = state.columnsByView.get(cell.source?.viewName) || [];
+    const colMetaMap = state.columnMetaByView.get(cell.source?.viewName) || {};
     const pop = state.openPopover?.cellId === cell.id ? state.openPopover.kind : null;
     const isActiveCell = state.activeCellId === cell.id || Boolean(pop) || isRunning;
     const sql = result?.sql || compileCellToSql(cell);
@@ -358,14 +365,24 @@ export function renderQueryNotebook(
 
     let varsWidgetHtml = '';
     if (pop === 'vars') {
-      // Mantener orden fijo del catálogo para que la lista NO salte al marcar/desmarcar
+      // Mantener orden fijo del catálogo para que la lista NO salte al marcar/desmarcar;
+      // busca tanto por código de variable como por descripción/pregunta del diccionario.
       const q = state.varSearch.trim().toLowerCase();
-      const filtered = cols.filter((c) => (!q ? true : c.toLowerCase().includes(q)));
+      const filtered = cols.filter((c) => {
+        if (!q) return true;
+        if (c.toLowerCase().includes(q)) return true;
+        const m = colMetaMap[c];
+        return Boolean(
+          m &&
+            ((m.label || '').toLowerCase().includes(q) ||
+              (m.question || '').toLowerCase().includes(q))
+        );
+      });
       const selectedSet = new Set(cell.columns);
       varsWidgetHtml = `
         <div class="nb-widget-popover nb-widget-vars" data-widget-popover>
           <div class="nb-widget-head">
-            <input type="text" class="nb-mini-input nb-widget-search" data-var-search placeholder="Buscar variable..." value="${escapeHtml(state.varSearch)}" />
+            <input type="text" class="nb-mini-input nb-widget-search" data-var-search placeholder="Buscar variable o pregunta..." value="${escapeHtml(state.varSearch)}" />
           </div>
           <div class="nb-widget-list" data-vars-scroll-list>
             ${
@@ -373,14 +390,16 @@ export function renderQueryNotebook(
                 ? `<span class="nb-inline-muted" style="padding:0.4rem;">Sin coincidencias</span>`
                 : filtered
                     .slice(0, 120)
-                    .map(
-                      (c) => `
-                  <label class="nb-var-check-item ${selectedSet.has(c) ? 'is-on' : ''}">
+                    .map((c) => {
+                      const m = colMetaMap[c];
+                      const fullTip = m?.question || m?.label || c;
+                      return `
+                  <label class="nb-var-check-item ${selectedSet.has(c) ? 'is-on' : ''}" title="${escapeHtml(fullTip)}">
                     <input type="checkbox" data-toggle-var="${escapeHtml(c)}" ${selectedSet.has(c) ? 'checked' : ''} />
-                    <span title="${escapeHtml(c)}">${escapeHtml(c)}</span>
+                    <span>${escapeHtml(c)}</span>
                   </label>
-                `
-                    )
+                `;
+                    })
                     .join('')
             }
           </div>
@@ -503,14 +522,17 @@ export function renderQueryNotebook(
                           ? `<span class="nb-inline-muted" style="padding:0.35rem;">Cargando valores...</span>`
                           : Array.isArray(distinctVals) && distinctVals.length > 0
                             ? distinctVals
-                                .map(
-                                  (v) => `
+                                .map((v) => {
+                                  const valLabels = colMetaMap[selectedFilterCol]?.values || {};
+                                  const vLabel = valLabels[String(v)] || valLabels[String(Number(v))] || '';
+                                  const displayText = vLabel ? `${v} — ${vLabel}` : v;
+                                  return `
                                 <label class="nb-var-check-item ${pickedSet.has(v) ? 'is-on' : ''}">
                                   <input type="checkbox" data-toggle-fval="${escapeHtml(v)}" ${pickedSet.has(v) ? 'checked' : ''} />
-                                  <span title="${escapeHtml(v)}">${escapeHtml(v)}</span>
+                                  <span title="${escapeHtml(displayText)}">${escapeHtml(displayText)}</span>
                                 </label>
-                              `
-                                )
+                              `;
+                                })
                                 .join('')
                             : `<span class="nb-inline-muted" style="padding:0.35rem;">Sin valores disponibles</span>`
                       }
@@ -556,9 +578,7 @@ export function renderQueryNotebook(
           ? state.groupDraftColsDim
           : cell.groupBy?.colsDim !== undefined
             ? cell.groupBy.colsDim
-            : selectedRowCol === 'time'
-              ? ''
-              : 'time';
+            : '';
       const colsOptions = [
         { val: '', label: 'Ninguna' },
         ...(selectedRowCol !== 'time' ? [{ val: 'time', label: 'time (periodo)' }] : []),
@@ -569,10 +589,29 @@ export function renderQueryNotebook(
           ? state.groupDraftVar
           : cell.groupBy?.metricCol || '*';
 
-      const activeFn = (cell.groupBy?.metricFn || 'total').toLowerCase();
+      const activeFn = (
+        state.groupDraftFn !== null ? state.groupDraftFn : cell.groupBy?.metricFn || 'total'
+      ).toLowerCase();
       const normalizedFn =
         activeFn === 'avg' ? 'mean' : activeFn === 'sum' ? 'total' : activeFn === 'count' ? 'count' : activeFn === 'rate' ? 'rate' : activeFn === 'mean' ? 'mean' : 'total';
-      const activePeriodo = cell.groupBy?.periodo || 'mes';
+      const activePeriodo =
+        state.groupDraftPeriodo !== null ? state.groupDraftPeriodo : cell.groupBy?.periodo || 'mes';
+      const fnOptions = [
+        { val: 'mean', label: 'Mean (media)' },
+        { val: 'total', label: 'Total (suma)' },
+        { val: 'count', label: 'Count (conteo)' },
+        { val: 'rate', label: 'Rate (%)' }
+      ];
+      const periodoOptions = [
+        { val: 'mes', label: 'Mensual' },
+        { val: 'trimestre_movil', label: 'Trimestre móvil' },
+        { val: 'trimestre', label: 'Trimestre' },
+        { val: 'semestre', label: 'Semestre' },
+        { val: 'anual', label: 'Anual' },
+        { val: 'anual_movil', label: 'Año móvil' }
+      ];
+      const activeFnLabel = fnOptions.find((o) => o.val === normalizedFn)?.label || 'Mean (media)';
+      const activePeriodoLabel = periodoOptions.find((o) => o.val === activePeriodo)?.label || 'Mensual';
       const usesTime = selectedRowCol === 'time' || selectedColsDim === 'time';
 
       groupWidgetHtml = `
@@ -639,51 +678,89 @@ export function renderQueryNotebook(
               }
             </div>
 
-            <!-- Estadística + Var -->
-            <div class="nb-widget-form-row">
-              <select name="fn" class="nb-mini-select nb-op-select">
-                <option value="total" ${normalizedFn === 'total' ? 'selected' : ''}>Total</option>
-                <option value="mean" ${normalizedFn === 'mean' ? 'selected' : ''}>Mean</option>
-                <option value="count" ${normalizedFn === 'count' ? 'selected' : ''}>Count</option>
-                <option value="rate" ${normalizedFn === 'rate' ? 'selected' : ''}>Rate (%)</option>
-              </select>
+            <!-- Var -->
+            <div class="nb-widget-anchor">
               <button type="button" class="nb-widget-trigger ${selectedVarCol !== '*' ? 'has-value' : ''} ${state.groupOpenSub === 'var' ? 'is-open' : ''}" data-toggle-gsub="var" style="width:100%; justify-content:space-between;">
                 <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Var: ${escapeHtml(selectedVarCol === '*' ? '* (población)' : selectedVarCol)}</span>
                 <span class="nb-caret">${state.groupOpenSub === 'var' ? '▴' : '▾'}</span>
               </button>
-            </div>
-            ${
-              state.groupOpenSub === 'var'
-                ? `<div class="nb-widget-list nb-var-picker-list">
-                    <label class="nb-var-check-item ${selectedVarCol === '*' ? 'is-on' : ''}">
-                      <input type="radio" name="mcol-pick-${cell.id}" data-pick-var-col="*" ${selectedVarCol === '*' ? 'checked' : ''} />
-                      <span>* (población / filas)</span>
-                    </label>
-                    ${groupCols
-                      .slice(0, 80)
-                      .map(
-                        (c) => `
-                      <label class="nb-var-check-item ${c === selectedVarCol ? 'is-on' : ''}">
-                        <input type="radio" name="mcol-pick-${cell.id}" data-pick-var-col="${escapeHtml(c)}" ${c === selectedVarCol ? 'checked' : ''} />
-                        <span title="${escapeHtml(c)}">${escapeHtml(c)}</span>
+              ${
+                state.groupOpenSub === 'var'
+                  ? `<div class="nb-widget-list nb-var-picker-list" style="margin-top:4px;">
+                      <label class="nb-var-check-item ${selectedVarCol === '*' ? 'is-on' : ''}">
+                        <input type="radio" name="mcol-pick-${cell.id}" data-pick-var-col="*" ${selectedVarCol === '*' ? 'checked' : ''} />
+                        <span>* (población / filas)</span>
                       </label>
-                    `
-                      )
-                      .join('')}
+                      ${groupCols
+                        .slice(0, 80)
+                        .map(
+                          (c) => `
+                        <label class="nb-var-check-item ${c === selectedVarCol ? 'is-on' : ''}">
+                          <input type="radio" name="mcol-pick-${cell.id}" data-pick-var-col="${escapeHtml(c)}" ${c === selectedVarCol ? 'checked' : ''} />
+                          <span title="${escapeHtml(c)}">${escapeHtml(c)}</span>
+                        </label>
+                      `
+                        )
+                        .join('')}
+                    </div>`
+                  : ''
+              }
+            </div>
+
+            <!-- Métrica (solo activa cuando se elige una Var concreta) -->
+            ${
+              selectedVarCol !== '*'
+                ? `<div class="nb-widget-anchor">
+                    <input type="hidden" name="fn" value="${escapeHtml(normalizedFn)}" />
+                    <button type="button" class="nb-widget-trigger has-value ${state.groupOpenSub === 'fn' ? 'is-open' : ''}" data-toggle-gsub="fn" style="width:100%; justify-content:space-between;">
+                      <span>Métrica: ${escapeHtml(activeFnLabel)}</span>
+                      <span class="nb-caret">${state.groupOpenSub === 'fn' ? '▴' : '▾'}</span>
+                    </button>
+                    ${
+                      state.groupOpenSub === 'fn'
+                        ? `<div class="nb-widget-list nb-var-picker-list" style="margin-top:4px;">
+                            ${fnOptions
+                              .map(
+                                (opt) => `
+                              <label class="nb-var-check-item ${opt.val === normalizedFn ? 'is-on' : ''}">
+                                <input type="radio" name="fn-pick-${cell.id}" data-pick-group-fn="${escapeHtml(opt.val)}" ${opt.val === normalizedFn ? 'checked' : ''} />
+                                <span>${escapeHtml(opt.label)}</span>
+                              </label>
+                            `
+                              )
+                              .join('')}
+                          </div>`
+                        : ''
+                    }
                   </div>`
-                : ''
+                : `<input type="hidden" name="fn" value="total" />`
             }
 
             ${
               usesTime
-                ? `<select name="periodo" class="nb-mini-select" title="Ventana de tiempo">
-                    <option value="mes" ${activePeriodo === 'mes' ? 'selected' : ''}>Periodo: Mensual</option>
-                    <option value="trimestre_movil" ${activePeriodo === 'trimestre_movil' ? 'selected' : ''}>Periodo: Trimestre móvil</option>
-                    <option value="trimestre" ${activePeriodo === 'trimestre' ? 'selected' : ''}>Periodo: Trimestre</option>
-                    <option value="semestre" ${activePeriodo === 'semestre' ? 'selected' : ''}>Periodo: Semestre</option>
-                    <option value="anual" ${activePeriodo === 'anual' ? 'selected' : ''}>Periodo: Anual</option>
-                    <option value="anual_movil" ${activePeriodo === 'anual_movil' ? 'selected' : ''}>Periodo: Año móvil</option>
-                  </select>`
+                ? `<div class="nb-widget-anchor">
+                    <input type="hidden" name="periodo" value="${escapeHtml(activePeriodo)}" />
+                    <button type="button" class="nb-widget-trigger has-value ${state.groupOpenSub === 'periodo' ? 'is-open' : ''}" data-toggle-gsub="periodo" style="width:100%; justify-content:space-between;">
+                      <span>Periodo: ${escapeHtml(activePeriodoLabel)}</span>
+                      <span class="nb-caret">${state.groupOpenSub === 'periodo' ? '▴' : '▾'}</span>
+                    </button>
+                    ${
+                      state.groupOpenSub === 'periodo'
+                        ? `<div class="nb-widget-list nb-var-picker-list" style="margin-top:4px;">
+                            ${periodoOptions
+                              .map(
+                                (opt) => `
+                              <label class="nb-var-check-item ${opt.val === activePeriodo ? 'is-on' : ''}">
+                                <input type="radio" name="per-pick-${cell.id}" data-pick-group-periodo="${escapeHtml(opt.val)}" ${opt.val === activePeriodo ? 'checked' : ''} />
+                                <span>${escapeHtml(opt.label)}</span>
+                              </label>
+                            `
+                              )
+                              .join('')}
+                          </div>`
+                        : ''
+                    }
+                  </div>`
                 : `<input type="hidden" name="periodo" value="mes" />`
             }
 
@@ -1002,9 +1079,7 @@ export function renderQueryNotebook(
         const colsDim =
           cell.groupBy.colsDim !== undefined
             ? cell.groupBy.colsDim
-            : rowCol === 'time'
-              ? ''
-              : 'time';
+            : '';
         const rawFn = String(cell.groupBy.metricFn || 'total').toLowerCase();
         const fn =
           rawFn === 'avg' ? 'mean' : rawFn === 'sum' ? 'total' : ['total', 'mean', 'count', 'rate'].includes(rawFn) ? rawFn : 'total';
@@ -1218,6 +1293,8 @@ export function renderQueryNotebook(
             state.groupDraftCol = cell.groupBy?.column || '';
             state.groupDraftColsDim = cell.groupBy?.colsDim !== undefined ? cell.groupBy.colsDim : null;
             state.groupDraftVar = cell.groupBy?.metricCol || null;
+            state.groupDraftFn = cell.groupBy?.metricFn || null;
+            state.groupDraftPeriodo = cell.groupBy?.periodo || null;
             state.groupOpenSub = null;
           }
           render();
@@ -1334,6 +1411,27 @@ export function renderQueryNotebook(
       cellEl.querySelectorAll('[data-pick-var-col]').forEach((radio) => {
         radio.addEventListener('change', () => {
           state.groupDraftVar = radio.dataset.pickVarCol;
+          if (state.groupDraftVar === '*') {
+            state.groupDraftFn = 'total';
+          } else if (!state.groupDraftFn || state.groupDraftFn === 'total') {
+            state.groupDraftFn = 'mean';
+          }
+          state.groupOpenSub = null;
+          render();
+        });
+      });
+
+      cellEl.querySelectorAll('[data-pick-group-fn]').forEach((radio) => {
+        radio.addEventListener('change', () => {
+          state.groupDraftFn = radio.dataset.pickGroupFn;
+          state.groupOpenSub = null;
+          render();
+        });
+      });
+
+      cellEl.querySelectorAll('[data-pick-group-periodo]').forEach((radio) => {
+        radio.addEventListener('change', () => {
+          state.groupDraftPeriodo = radio.dataset.pickGroupPeriodo;
           state.groupOpenSub = null;
           render();
         });
@@ -1423,6 +1521,8 @@ export function renderQueryNotebook(
         state.groupDraftCol = '';
         state.groupDraftColsDim = null;
         state.groupDraftVar = null;
+        state.groupDraftFn = null;
+        state.groupDraftPeriodo = null;
         state.groupOpenSub = null;
         state.openPopover = null;
         render();

@@ -1,7 +1,7 @@
 {
   "meta": {
     "id": "geobots-workspace-v3",
-    "title": "GeoBots Workspace — Survey Lake",
+    "title": "G.bots Workspace — Survey Lake",
     "description": "Capa 2 (Workspace jerárquico por carpetas) con acceso a queries, scripts, tablas, Excel y Word del Survey Lake.",
     "layer": "workspace",
     "version": "3.0.0"
@@ -14,7 +14,7 @@
       "props": {
         "user": {
           "email": "geovacoco@gmail.com",
-          "workspaceLabel": "GeoBots",
+          "workspaceLabel": "G.bots",
           "badge": "Survey Lake",
           "initials": "G"
         },

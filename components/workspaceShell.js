@@ -1463,13 +1463,24 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
     const shownCols = columns.slice(0, maxCols);
     const hiddenCols = Math.max(0, columns.length - shownCols.length);
     const visibleRows = fullRows ? rows : rows.slice(0, 50);
+    const colClassFor = (colName) => {
+      const lower = String(colName || '').toLowerCase();
+      if (lower.includes('descripci') || lower.includes('pregunta')) return 'ws-col-desc';
+      if (lower === 'valores') return 'ws-col-vals';
+      return '';
+    };
     return `
       <div class="ws-mini-table-wrap">
         <table class="ws-mini-table ${showRowNumbers ? 'has-row-nums' : ''}">
           <thead>
             <tr>
               ${showRowNumbers ? '<th class="ws-row-num-col">#</th>' : ''}
-              ${shownCols.map((c) => `<th>${escapeHtml(String(c))}</th>`).join('')}
+              ${shownCols
+                .map((c, colIdx) => {
+                  const cls = colClassFor(c);
+                  return `<th class="${cls}" data-col-idx="${colIdx}"><span>${escapeHtml(String(c))}</span><span class="ws-col-resizer" data-col-resizer></span></th>`;
+                })
+                .join('')}
               ${hiddenCols > 0 ? `<th>+${hiddenCols} cols</th>` : ''}
             </tr>
           </thead>
@@ -1480,12 +1491,15 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
                   `<tr>${
                     showRowNumbers ? `<td class="ws-row-num-col">${rowIdx + 1}</td>` : ''
                   }${shownCols
-                    .map((_, idx) => {
+                    .map((colName, idx) => {
                       const val = r[idx];
+                      const cls = colClassFor(colName);
                       if (val === null || val === undefined || val === '') {
-                        return `<td><span class="ws-null-pill">null</span></td>`;
+                        return `<td class="${cls}"><span class="ws-null-pill">null</span></td>`;
                       }
-                      return `<td>${escapeHtml(String(val))}</td>`;
+                      const str = String(val);
+                      const isLong = cls !== '' || str.length > 56;
+                      return `<td class="${cls}${isLong ? ' ws-cell-clamp' : ''}"${isLong ? ` data-expandable-cell title="${escapeHtml(str)}"` : ''}>${escapeHtml(str)}</td>`;
                     })
                     .join('')}${hiddenCols > 0 ? `<td class="ws-list-muted">…</td>` : ''}</tr>`
               )
@@ -1836,7 +1850,10 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
             renderTableHtml,
             onFetchSchema: async (lakeTable) => {
               const meta = await workspaceApi.getTableMetadata(lakeTable.survey, lakeTable.table);
-              return (meta.rows || []).map((r) => String(r[0]));
+              return {
+                columns: (meta.rows || []).map((r) => String(r[0])),
+                columnMeta: meta.column_meta || {}
+              };
             },
             onFetchSurveyWeight: async (survey) => {
               if (!isLive || !survey) return null;
@@ -2189,6 +2206,53 @@ export function renderWorkspaceShell(section, { actions, sessionUser, backendCon
         loadWorkspaceFilePreviewIfNeeded(selected);
       }
     }
+  });
+
+  // Standard Excel/Databricks column-edge drag resize
+  inspectorEl.addEventListener('mousedown', (e) => {
+    const handle = e.target.closest('[data-col-resizer]');
+    if (!handle) return;
+    e.preventDefault();
+    const th = handle.closest('th');
+    const table = th?.closest('table');
+    if (!th || !table) return;
+    const colIndex = Array.from(th.parentElement.children).indexOf(th);
+    const startX = e.clientX;
+    const startW = th.getBoundingClientRect().width;
+    handle.classList.add('is-resizing');
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev) => {
+      const nextW = Math.max(70, Math.round(startW + (ev.clientX - startX)));
+      th.style.width = `${nextW}px`;
+      th.style.minWidth = `${nextW}px`;
+      th.style.maxWidth = `${nextW}px`;
+      table.querySelectorAll('tbody tr').forEach((tr) => {
+        const td = tr.children[colIndex];
+        if (td) {
+          td.style.width = `${nextW}px`;
+          td.style.maxWidth = `${nextW}px`;
+        }
+      });
+    };
+
+    const onUp = () => {
+      handle.classList.remove('is-resizing');
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
+
+  // Toggle expand/collapse on clamped table cells (e.g. long survey questions)
+  inspectorEl.addEventListener('click', (e) => {
+    const td = e.target.closest('[data-expandable-cell]');
+    if (td) td.classList.toggle('is-expanded');
   });
 
   // Sign out / return to Landing

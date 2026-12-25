@@ -1,14 +1,14 @@
 {
   "meta": {
     "id": "geobots-landing-v1",
-    "title": "GeoBots — Survey Lake & Workspace",
-    "description": "Capa 1 (Frontend público) basado en estructura declarativa para GeoBots Survey Lake.",
+    "title": "G.bots — Survey Lake & Workspace",
+    "description": "Capa 1 (Frontend público) basado en estructura declarativa para G.bots Survey Lake.",
     "layer": "landing",
     "version": "1.0.0"
   },
   "themeRef": "./data/theme.tokens.json",
   "authModal": {
-    "title": "Iniciar sesión en GeoBots",
+    "title": "Iniciar sesión en G.bots",
     "subtitle": "Accede a tu Workspace para guardar queries, tablas y documentos de tu Survey Lake.",
     "emailLabel": "Correo electrónico",
     "emailPlaceholder": "usuario@geobots.io",
@@ -23,7 +23,7 @@
       "type": "navbar",
       "props": {
         "brand": {
-          "name": "GeoBots",
+          "name": "G.bots",
           "logoSrc": "./source/logo.png",
           "href": "#top"
         },
@@ -109,7 +109,7 @@
           }
         ],
         "visualPreview": {
-          "workspaceLabel": "GeoBots",
+          "workspaceLabel": "G.bots",
           "breadcrumb": "Workspace > Survey-Lake",
           "sidebarActiveIndex": 2,
           "items": [
@@ -145,7 +145,7 @@
         "tabs": [
           {
             "id": "ia-geobots",
-            "label": "IA en GeoBots",
+            "label": "IA en G.bots",
             "previewOverride": {
               "breadcrumb": "Workspace > Survey-Lake",
               "items": [

@@ -542,6 +542,7 @@ class LakeService:
                 cols=cols or [],
                 stats=stats_arg,
                 weight=weight_arg,
+                unweighted=(weight_mode == "none"),
                 totals=totals,
                 periodo=periodo,
             ).survey(survey)

@@ -3180,3 +3180,68 @@ body[data-layer='workspace'] {
 .dot-table,
 .dot-excel,
 .dot-word { background: #64748b; }
+
+
+/* ── Clean Databricks/Notion Resizable & Click-to-Expand Columns ── */
+.ws-mini-table th {
+  position: relative;
+  border-right: 1px solid #e2e8f0;
+}
+
+.ws-mini-table th:last-child {
+  border-right: none;
+}
+
+.ws-col-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+  user-select: none;
+  z-index: 3;
+}
+
+.ws-col-resizer:hover::after,
+.ws-col-resizer.is-resizing::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: #94a3b8;
+}
+
+.ws-mini-table th.ws-col-desc,
+.ws-mini-table td.ws-col-desc.ws-cell-clamp {
+  width: 340px;
+  max-width: 340px;
+  color: #475569;
+}
+
+.ws-mini-table th.ws-col-vals,
+.ws-mini-table td.ws-col-vals.ws-cell-clamp {
+  width: 220px;
+  max-width: 220px;
+  color: #64748b;
+}
+
+.ws-mini-table td.ws-cell-clamp {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ws-mini-table td.ws-cell-clamp:hover {
+  background: #f8fafc;
+}
+
+.ws-mini-table td.ws-cell-clamp.is-expanded {
+  white-space: normal;
+  word-break: break-word;
+  background: #f8fafc;
+  color: #0f172a;
+}

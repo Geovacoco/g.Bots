@@ -106,7 +106,7 @@ body {
 .gb-logo {
   display: inline-flex;
   align-items: center;
-  gap: 0.45em;
+  gap: 0.38em;
   line-height: 1;
   user-select: none;
 }
@@ -124,8 +124,8 @@ body {
 }
 
 .gb-logo-mark {
-  height: calc(var(--logo-size) * 1.25);
-  width: calc(var(--logo-size) * 1.25 * 1.5);
+  height: calc(var(--logo-size) * 1.08);
+  width: calc(var(--logo-size) * 1.08 * 1.5);
   display: block;
   flex-shrink: 0;
 }
@@ -133,18 +133,24 @@ body {
 .gb-logo-wordmark {
   font-family: var(--font-ui);
   font-size: var(--logo-size);
-  font-weight: 800;
-  letter-spacing: -0.035em;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #1E3A5F;
   display: inline-flex;
   align-items: baseline;
 }
 
 .gb-logo-geo {
-  color: var(--color-navy);
+  color: #1E3A5F;
+}
+
+.gb-logo-dot {
+  color: #1E3A5F;
+  margin: 0 0.015em;
 }
 
 .gb-logo-bots {
-  color: #0284C7;
+  color: #1E3A5F;
 }
 
 .gb-nav-links {

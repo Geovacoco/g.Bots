@@ -38,11 +38,11 @@ def test_health_and_static_frontend(client):
 
     html = tc.get("/")
     assert html.status_code == 200
-    assert "GeoBots" in html.text
+    assert "G.bots" in html.text
 
     ws_html = tc.get("/workspace")
     assert ws_html.status_code == 200
-    assert "GeoBots" in ws_html.text
+    assert "G.bots" in ws_html.text
 
 
 def test_workspace_returns_default_surveys_and_catalog(client):
@@ -72,11 +72,14 @@ def test_workspace_returns_default_surveys_and_catalog(client):
     assert "caracteristicas_generales.table" in table_names
     assert "ocupados.table" in table_names
 
-    # On-demand table schema metadata from manifest.json (pure metadata)
+    # On-demand table schema metadata from manifest.json + dictionary.json (pure metadata)
     tbl_meta = tc.get("/api/metadata/surveys/GEIH/tables/ocupados")
     assert tbl_meta.status_code == 200
-    assert tbl_meta.json()["columns_count"] > 10
-    assert tbl_meta.json()["columns"] == ["Columna", "Tipo (Parquet)"]
+    tjson = tbl_meta.json()
+    assert tjson["columns_count"] > 10
+    assert tjson["has_dictionary"] is True
+    assert tjson["columns"] == ["Columna", "Descripción / Pregunta", "Valores", "Tipo (Parquet)"]
+    assert len(tjson["column_meta"]) > 0
 
     # On-demand folder items for Catálogo (pure metadata)
     cat_items_resp = tc.get("/api/workspace/folders/folder-lake-catalog/items")
@@ -344,3 +347,28 @@ def test_nested_subfolders_create_list_and_recursive_delete(client):
     assert del_resp.json()["removed_files"] == 1
     assert not disk_path.exists()
     assert lake._engine is None
+
+
+def test_tabulate_weighted_vs_unweighted_differ(client):
+    tc, _, _ = client
+    base = {
+        "survey": "GEIH",
+        "rows": ["CLASE"],
+        "cols": ["time"],
+        "custom_stats": [{"fn": "total"}],
+        "year": 2025,
+        "mes": 1,
+        "format": "wide",
+    }
+    w_res = tc.post("/api/query/tabulate", json={**base, "weight_mode": "default"})
+    u_res = tc.post("/api/query/tabulate", json={**base, "weight_mode": "none"})
+    assert w_res.status_code == 200, w_res.text
+    assert u_res.status_code == 200, u_res.text
+    w_data = w_res.json()
+    u_data = u_res.json()
+    assert w_data["weight_used"] == "FEX_C18"
+    assert u_data["weight_used"] is None
+    # Weighted population (~50M) must be strictly larger than unweighted sample (~68k)
+    w_total = w_data["rows"][-1][1]
+    u_total = u_data["rows"][-1][1]
+    assert w_total > u_total * 10

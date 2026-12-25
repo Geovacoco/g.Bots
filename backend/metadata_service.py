@@ -22,6 +22,7 @@ import survey_lake
 import yaml
 from survey_lake.catalog.manifest import Catalog
 from survey_lake.crosswalk.registry import load_crosswalk
+from survey_lake.dictionary import Dictionary, load_dictionary
 from survey_lake.query.engine import _month_ranges
 from survey_lake.variables import load_variables
 
@@ -37,6 +38,7 @@ class MetadataService:
         self._variables = None
         self._crosswalk = None
         self._surveys_raw: Optional[dict[str, dict[str, Any]]] = None
+        self._dictionaries: dict[str, tuple[Optional[float], Dictionary]] = {}
 
     @property
     def available(self) -> bool:
@@ -83,6 +85,19 @@ class MetadataService:
             cfg = self._get_surveys_raw().get(survey) or {}
         return {"survey": survey, "weight": cfg.get("weight")}
 
+    def _get_dictionary(self, survey: str) -> Dictionary:
+        key = survey.upper()
+        dict_path = self.lake_root / survey / "dictionary.json"
+        if not dict_path.is_file():
+            dict_path = self.lake_root / key / "dictionary.json"
+        mtime = dict_path.stat().st_mtime if dict_path.is_file() else None
+        cached = self._dictionaries.get(key)
+        if cached is None or cached[0] != mtime:
+            dic = load_dictionary(self.lake_root, survey)
+            self._dictionaries[key] = (mtime, dic)
+            return dic
+        return cached[1]
+
     def refresh(self) -> None:
         with self._lock:
             self._catalog = None
@@ -90,6 +105,7 @@ class MetadataService:
             self._variables = None
             self._crosswalk = None
             self._surveys_raw = None
+            self._dictionaries = {}
 
     # ── Layer 1: Instant Root Discovery (~1 ms) ──────────────────
 
@@ -166,7 +182,7 @@ class MetadataService:
         return out
 
     def get_table_metadata(self, survey: str, table: str) -> dict[str, Any]:
-        """Return full table metadata & column schema from manifest.json (zero compute)."""
+        """Return full table metadata, column schema & dictionary descriptions (zero compute)."""
         survey_dir = self.lake_root / survey / f"table={table}"
         if not survey_dir.exists():
             raise FileNotFoundError(f"Tabla '{table}' no encontrada en encuesta '{survey}'.")
@@ -174,6 +190,7 @@ class MetadataService:
         with self._lock:
             cat = self._get_catalog()
             entries = cat.search(survey=survey, module=table)
+            dic = self._get_dictionary(survey)
 
         total_rows = sum(e.rows for e in entries)
         years = sorted({e.year for e in entries})
@@ -185,7 +202,43 @@ class MetadataService:
             for col_name, col_type in (e.schema_fields or {}).items():
                 schema_fields[col_name] = col_type
 
-        schema_rows = [[col, dtype] for col, dtype in schema_fields.items()]
+        has_dict = len(dic) > 0
+        column_meta: dict[str, dict[str, Any]] = {}
+        schema_rows: list[list[str]] = []
+
+        for col, dtype in schema_fields.items():
+            entry = dic.get(col, table=table) if has_dict else None
+            if entry:
+                label = (entry.get("label") or "").strip()
+                question = (entry.get("question") or "").strip()
+                values = entry.get("values") or {}
+                column_meta[col] = {
+                    "label": label,
+                    "question": question,
+                    "values": values,
+                }
+                desc_text = question or label or "—"
+                if values:
+                    pairs = list(values.items())
+                    vals_preview = " · ".join(f"{k}: {v}" for k, v in pairs[:4])
+                    if len(pairs) > 4:
+                        vals_preview += f" (+{len(pairs) - 4})"
+                else:
+                    vals_preview = "—"
+            else:
+                desc_text = "—"
+                vals_preview = "—"
+
+            if has_dict:
+                schema_rows.append([col, desc_text, vals_preview, dtype])
+            else:
+                schema_rows.append([col, dtype])
+
+        columns_hdr = (
+            ["Columna", "Descripción / Pregunta", "Valores", "Tipo (Parquet)"]
+            if has_dict
+            else ["Columna", "Tipo (Parquet)"]
+        )
         return {
             "survey": survey,
             "table": table,
@@ -195,7 +248,9 @@ class MetadataService:
             "years": years,
             "months_range": months_range,
             "columns_count": len(schema_rows),
-            "columns": ["Columna", "Tipo (Parquet)"],
+            "has_dictionary": has_dict,
+            "column_meta": column_meta,
+            "columns": columns_hdr,
             "rows": schema_rows,
         }
 

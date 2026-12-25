@@ -150,7 +150,7 @@ function buildPreviewMarkup(preview, { activeDotIndex = 0, totalDots = 6 } = {})
               <div class="gb-mock-brand">
                 <span class="gb-dot gb-dot-coral"></span>
                 <span class="gb-dot gb-dot-accent"></span>
-                <span class="gb-mock-title">${preview.workspaceLabel || 'GeoBots'}</span>
+                <span class="gb-mock-title">${preview.workspaceLabel || 'g.Bots'}</span>
               </div>
               <div class="gb-mock-search">Buscar queries, tablas...</div>
             </div>
